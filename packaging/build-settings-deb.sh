@@ -44,7 +44,7 @@ PKG_SOURCES=(
     packaging/build-settings-deb.sh config/board.conf dracut/sky1.conf
     config/grub config/kernel config/initramfs-tools config/udev config/systemd
     config/environment.d config/wireplumber config/alsa-card-profile config/pipewire
-    config/vlc config/cpufreq
+    config/vlc config/cpufreq config/gnome config/audio
 )
 COUNT=$(git -C "$PROJECT_DIR" rev-list --count HEAD -- "${PKG_SOURCES[@]}" 2>/dev/null || echo 0)
 VERSION="1.1.${COUNT}"
@@ -113,6 +113,7 @@ for f in "$C"/systemd/user-environment-generators/*; do
     inst 755 "$f" "/usr/lib/systemd/user-environment-generators/$(basename "$f")"
 done
 for f in "$C"/wireplumber/*.conf; do inst 644 "$f" "/usr/share/wireplumber/wireplumber.conf.d/$(basename "$f")"; done
+for f in "$C"/wireplumber/scripts/*.lua; do inst 644 "$f" "/usr/share/wireplumber/scripts/sky1/$(basename "$f")"; done
 for f in "$C"/alsa-card-profile/*.conf; do
     inst 644 "$f" "/usr/share/alsa-card-profile/mixer/profile-sets/$(basename "$f")"
 done
@@ -120,11 +121,23 @@ for f in "$C"/pipewire/pipewire-pulse.conf.d/*.conf; do
     inst 644 "$f" "/usr/share/pipewire/pipewire-pulse.conf.d/$(basename "$f")"
 done
 
+# --- Son par défaut sur l'écran branché, DisplayPort ou HDMI (avec 53-sky1-default-sink.conf) ---
+inst 755 "$C/audio/sky1-audio-output" /usr/libexec/bookworm-sky1/sky1-audio-output
+inst 644 "$C/systemd/user/bookworm-sky1-audio-output.service" /usr/lib/systemd/user/bookworm-sky1-audio-output.service
+mkdir -p "$R/usr/lib/systemd/user/wireplumber.service.wants"
+ln -s ../bookworm-sky1-audio-output.service "$R/usr/lib/systemd/user/wireplumber.service.wants/"
+
 # --- VLC : sortie audio ALSA par défaut (une fois par utilisateur, à l'ouverture de session) ---
 inst 755 "$C/vlc/sky1-vlc-aout" /usr/libexec/bookworm-sky1/sky1-vlc-aout
 inst 644 "$C/systemd/user/bookworm-sky1-vlc-aout.service" /usr/lib/systemd/user/bookworm-sky1-vlc-aout.service
 mkdir -p "$R/usr/lib/systemd/user/default.target.wants"
 ln -s ../bookworm-sky1-vlc-aout.service "$R/usr/lib/systemd/user/default.target.wants/"
+
+# --- gnome-shell : relance de la session s'il reste bloqué après la perte d'Xwayland (mutter 51) ---
+inst 755 "$C/gnome/sky1-shell-watchdog" /usr/libexec/bookworm-sky1/sky1-shell-watchdog
+inst 644 "$C/systemd/user/bookworm-sky1-shell-watchdog.service" /usr/lib/systemd/user/bookworm-sky1-shell-watchdog.service
+mkdir -p "$R/usr/lib/systemd/user/graphical-session.target.wants"
+ln -s ../bookworm-sky1-shell-watchdog.service "$R/usr/lib/systemd/user/graphical-session.target.wants/"
 
 # --- Gouverneur CPU ---
 inst 755 "$C/cpufreq/sky1-cpufreq-tune" /usr/libexec/bookworm-sky1/sky1-cpufreq-tune

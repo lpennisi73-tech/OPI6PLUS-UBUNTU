@@ -1,0 +1,14 @@
+# BOOKWORM Sky1 — son par défaut sur l'écran branché (voir /usr/libexec/bookworm-sky1/sky1-audio-output)
+[Unit]
+Description=BOOKWORM Sky1 : sortie audio de l'écran branché (DisplayPort ou HDMI)
+ConditionPathExists=/proc/asound/cixsky1
+PartOf=wireplumber.service
+After=wireplumber.service
+
+[Service]
+ExecStart=/usr/libexec/bookworm-sky1/sky1-audio-output
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=wireplumber.service

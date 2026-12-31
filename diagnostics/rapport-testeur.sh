@@ -19,7 +19,7 @@
 
 set -u
 
-VERSION="1.1"
+VERSION="1.2"
 NOTE=""
 
 while [[ $# -gt 0 ]]; do
@@ -197,7 +197,13 @@ run 02-materiel.txt df -h -x tmpfs -x devtmpfs -x squashfs -x overlay
         for t in "${h}"/temp*_input; do
             [[ -f "${t}" ]] || continue
             label=$(cat "${t%_input}_label" 2>/dev/null || basename "${t}")
-            echo "$(cat "${h}/name") ${label} : $(($(cat "${t}")/1000)) °C"
+            # Un capteur peut refuser la lecture (carte Wi-Fi coupée, par exemple).
+            value=$(cat "${t}" 2>/dev/null)
+            if [[ ${value} =~ ^-?[0-9]+$ ]]; then
+                echo "$(cat "${h}/name") ${label} : $((value/1000)) °C"
+            else
+                echo "$(cat "${h}/name") ${label} : pas de lecture (périphérique coupé ?)"
+            fi
         done
     done
     echo

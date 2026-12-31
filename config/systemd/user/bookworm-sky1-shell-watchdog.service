@@ -1,0 +1,14 @@
+# Paquet bookworm-sky1-settings : relance la session si gnome-shell reste bloqué après
+# la perte d'Xwayland (défaut de mutter 51). Voir /usr/libexec/bookworm-sky1/sky1-shell-watchdog.
+[Unit]
+Description=BOOKWORM Sky1 : surveillance de gnome-shell (blocage après la perte d'Xwayland)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/libexec/bookworm-sky1/sky1-shell-watchdog
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

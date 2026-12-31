@@ -11,15 +11,16 @@ boards, screens, disks and power supplies**.
 
 | File | Ubuntu | SHA256 |
 |---|---|---|
-| `ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261112.iso` | 26.10 | `9e806479236dd550056f4a07be66f27c16497d36a4e1f4b716f7f6d57edc8051` |
-| `ubuntu-26.04.1-bookworm-sky1-orangepi6plus-arm64-20261112.iso` | 26.04.1 LTS | `96d5cba7997768f2f1b1f85c6d696dd97e50670b38c7c6bbd6dfe12b33e9c288` |
+| `ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261231.iso` | 26.10 | `cc2861243be2119aeefc5baa6d43f26b562863b227dc3ef132426b3b39e12bdb` |
+| `ubuntu-26.04.1-bookworm-sky1-orangepi6plus-arm64-20261231.iso` | 26.04.1 LTS | `7f017ff44b393ec017028356c6b66b7f2d401cbe6d7454da3c9644ae66e917d4` |
 
-Kernel 7.3.1-sky1-custom (package 7.3.1-2), `bookworm-sky1-settings` 1.1.39.
+Kernel 7.4.0-sky1-custom (package 7.4-4), `bookworm-sky1-settings` 1.1.42, fixed Mesa 26.2.4.
+What's new: [changelog-iso.en.md](changelog-iso.en.md).
 
 Check the file you received (the result must match the SHA256 column):
 
 ```bash
-sha256sum ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261112.iso
+sha256sum ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261231.iso
 ```
 
 ## 1. Prepare a USB stick (8 GB or more)
@@ -28,7 +29,7 @@ sha256sum ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261112.iso
 
 ```bash
 lsblk -o NAME,SIZE,MODEL,TRAN          # the stick: TRAN = usb (often sda or sdb)
-ISO=ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261112.iso
+ISO=ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261231.iso
 sudo umount /dev/sdX?*                 # sdX = the stick
 sudo dd if="$ISO" of=/dev/sdX bs=4M conv=fsync status=progress
 sudo cmp -n "$(stat -c %s "$ISO")" "$ISO" /dev/sdX && echo "stick identical to the ISO"
@@ -36,9 +37,11 @@ sudo cmp -n "$(stat -c %s "$ISO")" "$ISO" /dev/sdX && echo "stick identical to t
 
 On Windows or macOS: balenaEtcher or Rufus (DD image mode).
 
-**With Ventoy**: copy the `.iso` file onto the Ventoy stick. Use a medium in good condition: a worn-out
+**With Ventoy**, use version **1.1.17**: 1.1.18 blocks the installer at the disk selection and 1.1.19 gives a
+black screen on this board. Copy the `.iso` file onto the Ventoy stick. Use a medium in good condition: a worn-out
 stick (or a tired SSD in a USB enclosure) gives **different failures at every boot** that look like an ISO
-defect. If Ventoy behaves strangely, try again with a stick written by `dd` before reporting the problem.
+defect. If Ventoy behaves strangely, try again with a stick written by `dd` before reporting the problem. After copying the ISO, leave the stick plugged in for about an
+hour before installing: some sticks are very slow right after a large copy.
 
 ## 2. Boot the live session (without installing anything)
 
@@ -89,6 +92,9 @@ Also note your hardware: board memory size, BIOS version (shown by the report), 
 - **Black HDMI screen at boot**: BIOS bug, Ctrl+Alt+Del.
 - **Showtime on Ubuntu 26.04.1**: choppy video while the on-screen controls are shown (smooth once they
   disappear). VLC is smooth.
+- **Sudden reboot without any message**: affects some boards. The `cpuidle.off=1` setting, being tested, seems
+  to prevent it (see "Sudden reboots" in the README). Tell us if your board does it, and whether this
+  setting changes anything.
 - **HDR disabled**: enabling it crashed the desktop.
 - **GPU hang, rare**: mostly with 3 or 4 videos playing at once. The GPU restarts by itself within a few
   seconds; the GNOME session is either kept or restarted (back to the login screen). This case is known,

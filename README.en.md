@@ -4,7 +4,7 @@
 
 ### OrangePi 6 Plus — CIX CD8180 — Ubuntu 26.10 ARM64
 
-[![Kernel](https://img.shields.io/badge/Kernel-7.3.5--sky1-blue)](https://www.kernel.org)
+[![Kernel](https://img.shields.io/badge/Kernel-7.4--sky1-blue)](https://www.kernel.org)
 [![GPU](https://img.shields.io/badge/GPU-Mali--G720%20Panthor-green)](https://github.com/visorcraft/orange-pi-6-plus-gpu)
 [![Board](https://img.shields.io/badge/Board-OrangePi%206%20Plus-orange)](http://www.orangepi.org)
 [![OS](https://img.shields.io/badge/OS-Ubuntu%2026.10%20%7C%2026.04.1%20LTS-E95420)](https://ubuntu.com)
@@ -13,9 +13,9 @@
 > This is a translation of the French [README.md](README.md), which is the reference: if the two differ,
 > the French version is right. The project's other documents (`docs/`, script messages) are in French.
 
-> Build and install a complete Linux 7.3.5 kernel for the OrangePi 6 Plus on Ubuntu 26.10:
+> Build and install a complete Linux 7.4 kernel for the OrangePi 6 Plus on Ubuntu 26.10 or 26.04.1 LTS:
 > Mali-G720 GPU, dual DP + HDMI displays with sound, 10 Gb/s USB-C, NPU, VPU, 2.6 GHz CPU boost.
-> Born on Gentoo (April 2026), ported to Ubuntu and to Linux 7.2 then 7.3 by BOOKWORM/Kenny in October 2026.
+> Born on Gentoo (April 2026), ported to Ubuntu and to Linux 7.2, 7.3 then 7.4 by BOOKWORM/Kenny (October to December 2026).
 
 ---
 
@@ -28,12 +28,12 @@ trilin-dptx-cix 141b4000.dp: main link training done! rate:540000 lanes:4
 usb 16-1: new SuperSpeed Plus Gen 2x1 USB device number 2 using xhci-hcd
 ```
 
-| Feature | Status on 7.3.5 |
+| Feature | Status on 7.4 |
 |---|---|
 | NVMe boot (PCIe Gen4), devicetree | ✅ |
 | Mali-G720 GPU (panthor 1.9.0, Vulkan, ACE-Lite coherency) | ✅ |
-| HDMI 3840×2160 + DP 2560×1440 10-bit, at the same time | ✅ |
-| Sound over HDMI and DP (PipeWire, Pro Audio profile) | ✅ |
+| DisplayPort up to 3840×2160, the board's HDMI port, both at the same time | ✅ (HDMI port: validated up to 7.3.5, not yet tested on 7.4) |
+| Sound over HDMI and DP, by itself on the connected monitor (PipeWire, Pro Audio profile) | ✅ |
 | USB-C data 10 Gb/s (Type-C rts5453, orientation handled), USB-A | ✅ |
 | 12-core CPU, SCMI cpufreq, 2.6 GHz boost | ✅ |
 | 2× Ethernet RTL8126 (5 GbE) | ✅ |
@@ -171,7 +171,7 @@ Without `--install`, the build stops after the packages; installation is then do
 
 | `bookworm-sky1-build.sh` option | Effect |
 |---|---|
-| `--kernel <track>` | track to build, `config/kernels/<track>.conf` (default: `7.3.5-stable`) |
+| `--kernel <track>` | track to build, `config/kernels/<track>.conf` (default: `7.4-stable`) |
 | `--install` | runs `install/install.sh` after the build |
 | `--no-dbg` | does not build the `-dbg` package (~16 min and 1.7 GB less; the `vmlinux` with symbols stays in the build tree to decode an Oops). Permanent: `KERNEL_DBG_PKG="no"` in `config/board.conf` |
 | `--jobs <n>` | number of parallel compile jobs (default: number of cores, or `SKY1_JOBS` from distcc-env.sh) |
@@ -185,14 +185,14 @@ Without `--install`, the build stops after the packages; installation is then do
 
 The build shows 6 steps (details below) and logs everything to `logs/build-<date>_<time>.log` (in the
 repository). At the end, it lists the packages produced in `/usr/src/build/sky1-kernel/`:
-`linux-image-7.3.5-sky1-custom_7.3.5-<n>_arm64.deb`, `linux-headers-…`, `linux-image-…-dbg` (unless
+`linux-image-7.4.0-sky1-custom_7.4-<n>_arm64.deb`, `linux-headers-…`, `linux-image-…-dbg` (unless
 `--no-dbg`) and `linux-libc-dev` (**do not install it**: it would replace Ubuntu's). The number
-`<n>` increases with each build in the same tree and goes back to 1 in a fresh tree.
+`<n>` increases with each build.
 
 ### 5. Install (if the build ran without `--install`)
 
 ```bash
-sudo install/install.sh --kernel 7.3.5-stable
+sudo install/install.sh --kernel 7.4-stable
 ```
 
 | `install.sh` option | Effect |
@@ -205,8 +205,8 @@ sudo install/install.sh --kernel 7.3.5-stable
 
 **Before rebooting**, check that the Sky1 entry exists and comes first:
 ```bash
-grep -n "^menuentry" /boot/grub/grub.cfg | head -3     # 1st line: "Sky1 Orange Pi 6 Plus - 7.3.5-sky1-custom (GPU+NPU)"
-ls /boot/vmlinuz-7.3.5-sky1-custom /boot/initrd.img-7.3.5-sky1-custom /boot/dtb/
+grep -n "^menuentry" /boot/grub/grub.cfg | head -3     # 1st line: "Sky1 Orange Pi 6 Plus - 7.4.0-sky1-custom (GPU+NPU)"
+ls /boot/vmlinuz-7.4.0-sky1-custom /boot/initrd.img-7.4.0-sky1-custom /boot/dtb/
 ```
 
 ### 6. Reboot and check
@@ -220,7 +220,7 @@ sent to the `ttyAMA2` serial console (115200 baud).
 
 Once on the desktop:
 ```bash
-uname -r                                # 7.3.5-sky1-custom
+uname -r                                # 7.4.0-sky1-custom
 ./diagnostics/check-system.sh           # GPU, CPU, PCIe/NVMe, temperatures…
 journalctl -k -b -p warning             # kernel warnings
 ```
@@ -233,8 +233,8 @@ first run of install.sh, a **reboot** is needed, logging out is not enough.
 |---|---|
 | The build failed (error fixed since) | `sudo ./bookworm-sky1-build.sh --skip-download --skip-patches --skip-config --install` |
 | Change a config option and rebuild | edit the track or `board.conf`, then `sudo ./bookworm-sky1-build.sh --skip-download --install` |
-| Start from scratch (new patch series, doubtful tree) | `sudo rm -rf /usr/src/build/sky1-kernel/linux-7.3.5` then `sudo ./bookworm-sky1-build.sh --skip-download --install` |
-| Reinstall the same kernel / update the settings only | `sudo install/install.sh --kernel 7.3.5-stable` |
+| Start from scratch (new patch series, doubtful tree) | `sudo rm -rf /usr/src/build/sky1-kernel/linux-7.4` then `sudo ./bookworm-sky1-build.sh --skip-download --install` |
+| Reinstall the same kernel / update the settings only | `sudo install/install.sh --kernel 7.4-stable` |
 
 Patched sources carry the `.sky1-patched` marker: a re-run never re-applies the patches to an already
 patched tree (they cannot be applied twice); to re-patch, delete the tree.
@@ -242,16 +242,16 @@ patched tree (they cannot be applied twice); to re-patch, delete the tree.
 ### 8. Uninstall
 
 ```bash
-sudo apt remove linux-image-7.2.13-sky1-custom     # the kernel (its DTB and GRUB entry go with it)
-sudo apt remove linux-headers-7.2.13-sky1-custom   # only after a build: not present on a system installed from the ISO
+sudo apt remove linux-image-7.3.5-sky1-custom     # the kernel (its DTB and GRUB entry go with it)
+sudo apt remove linux-headers-7.3.5-sky1-custom   # only after a build: not present on a system installed from the ISO
 sudo apt purge bookworm-sky1-settings              # all Sky1 settings
 ```
 Before removing the last Sky1 kernel, boot the Ubuntu kernel. Removing the latest kernel also removes the
 `linux-image-sky1` meta-package that depends on it (see [staying up to date](#-after-installation-staying-up-to-date)).
 
 ### Under the hood: what the build does (`bookworm-sky1-build.sh`)
-1. downloads `linux-7.3.5.tar.xz` from kernel.org and extracts it;
-2. applies the repository's **Sky1 series** (`patches/sky1-7.3.5/`, 51 patches) in **strict mode** (no fuzz);
+1. downloads `linux-7.4.tar.xz` from kernel.org and extracts it;
+2. applies the repository's **Sky1 series** (`patches/sky1-7.4/`, 53 patches) in **strict mode** (no fuzz);
 3. applies the **local fixes** `patches/fixes/9xxx-*.patch`;
 4. applies the **DTS / driver fixes** `patches/fixes/*.py` (empty PCIe slot, thermal zones…);
 5. takes the most recent Ubuntu `-generic` kernel config, injects the Sky1 config
@@ -260,7 +260,7 @@ Before removing the last Sky1 kernel, boot the Ubuntu kernel. Removing the lates
 6. compiles and builds the packages, then runs `install/install.sh` with `--install`.
 
 Patched sources are marked `.sky1-patched`: a re-run does not re-patch. To start from scratch,
-delete `/usr/src/build/sky1-kernel/linux-7.3.5`.
+delete `/usr/src/build/sky1-kernel/linux-7.4`.
 
 ### Under the hood: what the installation does (`install/install.sh`)
 1. builds and installs the **`bookworm-sky1-settings`** package
@@ -289,6 +289,7 @@ precedence. Contents:
 - CPU governor tuned for the desktop (`sky1-cpufreq-tune.service`, settings in `/etc/default/sky1-cpufreq`,
   only started on the Sky1 entry);
 - VLC on ALSA output (user service, once per user);
+- sound on the connected monitor, and session restarted if GNOME freezes after losing Xwayland (user services);
 - kdump crash kernel adapted to the board (if `kdump-tools` is installed, see GRUB below).
 
 Version: `1.1.<n>`, where `<n>` counts the commits touching the package's files (`PKG_SOURCES` list in
@@ -305,6 +306,7 @@ Where to find the files (full list: `dpkg -L bookworm-sky1-settings`):
 | Sound | `/usr/share/wireplumber/wireplumber.conf.d/5*-sky1-*.conf`, `/usr/share/pipewire/pipewire-pulse.conf.d/`, `/usr/share/alsa-card-profile/mixer/profile-sets/sky1-hdmi-dp.conf` | `/etc/wireplumber/wireplumber.conf.d/` |
 | Modules, dracut | `/usr/lib/modules-load.d/`, `/usr/lib/modprobe.d/`, `/usr/lib/dracut/dracut.conf.d/` (`bookworm-sky1*`) | same name in `/etc/…` |
 | VLC (ALSA output) | `/usr/libexec/bookworm-sky1/sky1-vlc-aout`, user service `bookworm-sky1-vlc-aout` | in VLC (*Preferences → Audio*): your choice is never touched again |
+| gnome-shell watchdog | `/usr/libexec/bookworm-sky1/sky1-shell-watchdog`, user service `bookworm-sky1-shell-watchdog` | `systemctl --user mask bookworm-sky1-shell-watchdog` |
 | kdump (crash kernel) | `/usr/lib/systemd/system/kdump-tools.service.d/90-bookworm-sky1.conf` | `KDUMP_CMDLINE_APPEND` in `/etc/default/kdump-tools` |
 | geoclue (without libproxy) | `/usr/lib/systemd/system/geoclue.service.d/90-bookworm-sky1.conf` | same name in `/etc/systemd/system/geoclue.service.d/` |
 | mutter direct scanout (26.04.1 only) | `/usr/lib/systemd/user-environment-generators/90-bookworm-sky1-mutter-scanout` | `MUTTER_DEBUG_PAINT=` in `~/.config/environment.d/` (empty value: direct scanout kept) |
@@ -323,19 +325,22 @@ The stock Ubuntu kernel stays installed and keeps its GRUB entry: it is the fall
 
 | Track | Base | Status |
 |-------|------|--------|
-| `7.3.5-stable` | Linux 7.3.5 (kernel.org maintained stable) | ✅ **Default, validated on 20 November 2026** |
-| `7.3.5-stable` | Linux 7.3.1 | Previous, kept as a fallback (validated on 1 November 2026) |
+| `7.4-stable` | Linux 7.4 (kernel.org) | ✅ **Default, validated on 30 December 2026** |
 
-kernel.org stable updates are followed. Linux 7.3.5 came out on 17 November 2026: the series was carried
-over to 7.3.5 (`patches/sky1-7.3.5/`, 51 patches, a single conflict with upstream, in Cadence PCIe),
-tested from 19 to 20 November (sound, video for a whole night, 3D game, display wake-up, glmark2 2790)
-and published on the BOOKWORM APT repository ([staying up to date](#-after-installation-staying-up-to-date)).
-First Ubuntu version: 7.2.11, validated on 16 October 2026.
+Linux 7.4 came out on 20 December 2026: the series was ported to 7.4 (`patches/sky1-7.4/`, 53 patches),
+tested on two boards (32 GB and 16 GB) with Ubuntu 26.10 and 26.04.1, then published on the BOOKWORM APT
+repository ([staying up to date](#-after-installation-staying-up-to-date)). kernel.org updates are followed.
+The kernel is named `7.4.0-sky1-custom`, its packages `7.4-<n>`. First Ubuntu version: 7.2.11, validated on
+16 October 2026.
+
+**Coming from a 7.2 or 7.3 kernel of this project? Please update.** In all those versions, the GPU driver wrote
+into kernel memory by mistake (see the solved problems). Their patch series have been removed; they remain in
+the git history.
 
 The [Sky1-Linux/linux-sky1](https://github.com/Sky1-Linux/linux-sky1) project, where the patch series
 comes from, has been inactive since 28 February 2026 (series for Linux 7.0). The series was **ported to
-Linux 7.2** in this repository, then to **Linux 7.3** (`patches/sky1-7.3.1/` for 7.3.1, `patches/sky1-7.3.5/`
-for 7.3.5; patch-by-patch decisions and conflicts with upstream in their `README.md`):
+Linux 7.2** in this repository, then to 7.3 and to **7.4** (patch-by-patch decisions and conflicts with
+upstream: `patches/sky1-7.4/README.md`):
 
 - 43 Sky1-Linux patches, 11 of them adapted to Linux 7.2 changes;
 - `0044` (BOOKWORM): vendor drivers adapted to the Linux 7.2 APIs;
@@ -345,12 +350,15 @@ for 7.3.5; patch-by-patch decisions and conflicts with upstream in their `README
 - `0048` (BOOKWORM): HDMI sound lost when the display wakes up (full reset of the DP controller);
 - `0049` (BOOKWORM): a hung GPU is recovered through its reset line instead of being lost until reboot
   (v2, kernel 7.2.12-3: no more panic if an application frees its GPU memory during that reset);
-- `0050` (BOOKWORM, 7.3 series only): vendor drivers adapted to the Linux 7.3 APIs;
+- `0050` and `0052` (BOOKWORM): vendor drivers adapted to the Linux 7.3 and 7.4 APIs;
 - `0051` (BOOKWORM): the HDMI/DP output announces the real sampling frequency of the sound (an HDMI
-  capture device recorded silence at 48 kHz).
+  capture device recorded silence at 48 kHz);
+- `0053` (BOOKWORM): temperatures kept on Linux 7.4 although the firmware refuses to configure them.
+
+`0011` (GPU) is also fixed since kernel 7.4-3: it no longer writes into kernel memory.
 
 The reference Sky1 config is copied into `config/sky1/`: the build no longer depends on linux-sky1.
-To port the series to a later version (7.4…), see `tools/portage-sky1/README.md`.
+To port the series to a later version (7.5…), see `tools/portage-sky1/README.md`.
 `./check-sky1-updates.sh` watches linux-sky1 and kernel.org.
 
 The Gentoo tracks `6.18.14-lts`, `6.19-latest` and `7.0-next` were removed in October 2026 (see the
@@ -358,10 +366,15 @@ git history).
 
 ---
 
-## 🔧 Problems solved for Ubuntu and Linux 7.2
+## 🔧 Problems solved for Ubuntu and Linux 7.2 to 7.4
 
 | Problem | Cause | Fix |
 |---|---|---|
+| Kernel crashes at boot or during use (`panthor_gpu_l2_power_on`, address `0xffffffff00000001`) | since Linux 7.2, the GPU driver wrote 14 registers into kernel memory every time the GPU was powered on | patch `0011` fixed, from kernel **7.4-3** |
+| After a GPU hang, Xwayland or applications crash, and sometimes the whole session | Mesa (panfrost) cannot cope with a GPU reset lasting a few seconds: it frees its context and keeps using it | fixed Mesa (`+sky1`), in the ISOs and the APT repository; sources in `tools/mesa-sky1/` |
+| Desktop frozen after losing Xwayland (gnome-shell at 100% of a core) | endless loop in mutter on the dead X connection | user service `bookworm-sky1-shell-watchdog`: closes the session after about 40 s, the login screen comes back |
+| No temperatures at all on Linux 7.4 | `scmi-hwmon` 7.4 drops a sensor that the firmware refuses to configure; CIX's refuses them all | patch `0053` |
+| No sound with only a DisplayPort monitor | the HDMI output always had priority | sound on the connected monitor (`bookworm-sky1-audio-output`, settings 1.1.42) |
 | NVMe not found at boot (`sky1-pcie … -110`) | SCMI/regulator providers built as modules in the Ubuntu config, missing from the initramfs | forced `=y` (`FORCE_BUILTIN`) |
 | Build error in `pcie-cadence-plat.c` | `PCIE_CADENCE_PLAT_EP=y` (Ubuntu) re-enables `PCIE_CADENCE_PLAT` | `FORCE_DISABLED` |
 | USB-C ports without USB, no RTC | `I2C_CADENCE` missing from the Ubuntu config: no I2C bus, so neither rts5453 nor rx8900 | `FORCE_BUILTIN` + `rtc-rv8803` loaded at boot |
@@ -387,7 +400,9 @@ git history).
 
 Fixes from the Gentoo days, still applied: SError on empty PCIe slot (`pci-sky1-link-down-guard.py`),
 SCMI boost from boot (`9004`), black screen on HDMI wake-up (`9007`), DP/HDMI sound (`9001`, `9009`),
-VPU (`9002`, `9003`), Cadence USB (`9005`, `9008`).
+VPU (`9002`, `9003`), Cadence USB (`9005`, `9008`), clean SSD
+shutdown at boot (`9010`, based on the ACPI fix by
+[jbuck2005](https://github.com/cixtech/cix-linux-main/pull/106)).
 
 All PCIe slots of the board are active: both M.2 slots for NVMe SSDs ("SSD1" `a070000`, "SSD2"
 `a010000`), the M.2 Wi-Fi slot (`a0d0000`) and both 5G Ethernet ports. An empty slot is reported at boot
@@ -402,6 +417,8 @@ in the DTS was removed (2026-10-21): it made a 2nd SSD or an M.2 Wi-Fi card invi
 Known CIX BIOS bug: at boot, sometimes **nothing shows up on the HDMI display** (no logo, no menu). The
 board is not broken: press **Ctrl+Alt+Del** to restart it, the picture usually comes back on the next
 boot. Repeat if needed.
+
+With **Linux 7.4**, DisplayPort is tested, but the board's HDMI port is not yet.
 
 ### System sleep: disabled
 Neither `deep` nor `s2idle` wakes up on this board (keyboard, mouse, power button, RTC alarm): the power
@@ -474,24 +491,55 @@ a few cases between 24 and 26 October; not reproduced on demand, cause not found
 **7.2.12-2** (patch 0049), the GPU is no longer lost: the driver resets it through its reset line and
 restarts its firmware (`Sky1: GPU recovered after a reset through its reset line` in `journalctl -k`).
 Kernel **7.2.12-3** (0049 v2) fixes a kernel panic seen once during that reset (an application was freeing
-its GPU memory at the same moment): **update to 7.2.12-3 or later** (`sudo apt upgrade` with the BOOKWORM APT
-repository). Depending on what the desktop was showing, gnome-shell either recreates its graphics context
-(the session goes on) or crashes (back to the login screen, open applications closed); either way hardware
-acceleration comes back without rebooting. Video players open at the time of the hang usually stop. If it
-happens to you, note the time and what you were doing.
+its GPU memory at the same moment).
 
-### Sudden reboots: rare, without any trace (firmware)
-The board can reboot all at once, without any message: nothing in `journalctl -b -1`, no kdump dump in
-`/var/crash`, nothing on the serial console either. Three cases in two weeks of testing (during a kernel
-build, at idle, and while running a KVM virtual machine with two videos), unrelated to temperature,
-memory, the GPU or the power supply (seen with two different chargers). Since nothing is written, neither
-by the kernel nor by the firmware, the reset comes from the board's firmware or hardware: **no fix is
-possible on the kernel side**, and CIX has not released a BIOS update so far. The board then boots
-normally. Save your work regularly during long tasks.
+With the **fixed Mesa** (`26.2.4…+sky1`, in the ISOs and the BOOKWORM APT repository), the session and the video
+players resume after a pause of a few seconds: verified during a real hang, with three videos playing. Without
+it, gnome-shell or the applications may crash (back to the login screen). Snap applications (Firefox for
+example) use their own Mesa, without this fix. If an Ubuntu update brings a newer Mesa, it replaces ours until a
+new fixed package is published. Installed version: `dpkg -l mesa-libgallium`. If a hang happens to you, note the
+time and what you were doing.
+
+### Sudden reboots on some boards: try `cpuidle.off=1`
+Some boards reboot all at once, without any message: nothing in `journalctl -b -1`, no kdump dump in
+`/var/crash`, nothing on the serial console either. We have seen it about ten times on **one of our two
+boards** (at idle, during video playback, during a build or a virtual machine), with no link found to
+temperature, memory, the GPU, the power supply or the kernel version. That board already did it with Orange
+Pi's official Ubuntu and Debian images. The other board has not shown it so far.
+
+**Workaround being tested**: keep the CPU cores out of deep idle states. The affected board, which rebooted
+up to twice a day, has been running for **more than 3 days** with this setting. This is encouraging, not yet
+a proof. Only use it if your board reboots by itself:
+
+```bash
+echo 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT cpuidle.off=1"' | \
+    sudo tee /etc/default/grub.d/90-cpuidle.cfg
+sudo update-grub
+sudo reboot
+cat /sys/module/cpuidle/parameters/off    # 1 = setting active
+```
+
+To go back: `sudo rm /etc/default/grub.d/90-cpuidle.cfg && sudo update-grub`, then reboot.
+
+The setting is not enabled by default, because healthy boards do not need it. Performance is almost
+unchanged (glmark2: 3703, against 3761 to 3827 without it); idle power draw, probably slightly higher, has
+not been measured. The BIOS "LPI States" option probably does not replace it: it goes through ACPI, which
+the Sky1 kernel does not use. If your board is affected, we would like to hear from you.
+
+### SSD "Unsafe Shutdowns" counter: fixed from kernel 7.4-4
+With our older kernels, the SSD's *Unsafe Shutdowns* counter (`sudo smartctl -a /dev/nvme0`) goes up at
+**every boot**, even after a normal Ubuntu shutdown. The **BIOS** (1.4) loads Linux from the SSD and leaves it
+active, then our PCIe driver reset it without shutting it down. Fix `9010` shuts it down cleanly first.
+
+Measured on a Kingston SKC3000: 10 reboots with no increase at all, and +1 again as soon as the fix is turned off
+(`sky1_pcie_nvme_handoff_dt=0`). Check: `sudo dmesg | grep sky1-nvme-handoff` shows "NVMe shut down in … ms".
+Shutdowns already counted stay in the counter: this is normal. We have no proof that these shutdowns damage an
+SSD; **backups** are still recommended (see
+[Cloning and restoring](#-clone-and-restore-a-disk-scripts-addonsbookworm-clonesh)).
 
 ### Other
-- **Temperatures**: the firmware refuses to enable the SCMI sensors (`Error enabling sensor … err=-2`):
-  they can be read (`sensors`), but there are no thermal zones and no kernel throttling.
+- **Temperatures**: readable (`sensors`, and the kernel's thermal zones). Automatic frequency limiting on
+  overheating has not been tested.
 - Harmless boot noise: SMMU faults of `141d0000.disp-controller` (firmware scanout),
   `sky1_timer … -2`, `SCMI protocol 129 not implemented`, `bpf-restrict-fs` (BTF disabled).
 - **KVM on USB bus 10** (`9290000`): after switching, keyboard and mouse may disappear;
@@ -507,7 +555,8 @@ normally. Save your work regularly during long tasks.
 ALSA card `cix_sky1`: device 0 = DisplayPort, 1 = HDMI (Parade PS185HDM DP→HDMI converter on `dp4`).
 The `bookworm-sky1-settings` package installs:
 - `config/wireplumber/`: **Pro Audio** profile by default (without it, only DP is exposed), outputs named
-  "DisplayPort" and "HDMI", **HDMI by default**, quantum forced to 4096 (sound is choppy at 1024);
+  "DisplayPort" and "HDMI", **sound on the connected monitor** as long as no output is chosen in
+  GNOME (user service `bookworm-sky1-audio-output`; both connected: HDMI), quantum forced to 4096 (sound is choppy at 1024);
 - `config/alsa-card-profile/`: card profiles reduced to "Off" and "Pro Audio" (the generic profile
   offered a non-existent "Analog output" that made DP and HDMI disappear);
 - `config/pipewire/pipewire-pulse.conf.d/`: PulseAudio application buffers aligned on that quantum;
@@ -564,15 +613,18 @@ Existing GNOME sessions keep their own settings (Settings → Region & Language,
 > (firmware licences: see `firmware/README.md`).
 
 **Ready-to-use ISOs: [www.bookworm-mon0.org/downloads.php](https://www.bookworm-mon0.org/downloads.php)**,
-with their `.sha256` file and their GPG signature `.asc`. Two series of ISOs are online, each
-in Ubuntu 26.10 and 26.04.1 LTS:
+with their `.sha256` file and their GPG signature `.asc`. They are available in Ubuntu
+26.10 and 26.04.1 LTS:
 
 | ISO | Sky1 kernel | Advice |
 |---|---|---|
-| `…-20261112.iso` | 7.3.1 (package 7.3.1-2, patch `0051`) | **recommended** (current kernel) |
-| `…-20261101.iso` | 7.3.1 (package 7.3.1-1) | previous, kept as an option |
+| `…-20261231.iso` | 7.4 (package 7.4-4), fixed Mesa | **recommended** (current kernel) |
 
-All are tested (live + installation). Whichever ISO you choose, once the
+**Do not use older ISOs any more** (`…-20261112.iso` and earlier): their kernel can crash because of a defect in the
+GPU driver, and it does not shut the SSD down properly at each boot. A system that is already installed does not
+need to be reinstalled: updating it is enough.
+
+Both ISOs are tested (live + installation). What's new in each version: **[docs/changelog-iso.en.md](docs/changelog-iso.en.md)**. Once the
 [APT repository](#-after-installation-staying-up-to-date) is added, `apt upgrade` moves the system to the
 latest kernel published by this project.
 
@@ -583,8 +635,8 @@ sha256sum -c ubuntu-*-bookworm-sky1-orangepi6plus-arm64-*.iso.sha256    # must p
 Optionally, also check the signature with the public key given on the same page:
 ```bash
 gpg --import kennytech73_public_key.asc
-gpg --verify ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261112.iso.asc \
-             ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261112.iso   # "Good signature"
+gpg --verify ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261231.iso.asc \
+             ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261231.iso   # "Good signature"
 ```
 then go straight to step 4 (write the ISO to a USB stick). Steps 1 to 3 are for building the ISO
 yourself.
@@ -605,6 +657,7 @@ ISO, download address, pinned SHA256 hash, name of the produced ISO.
 |---|---|---|---|
 | `ubuntu-26.10` (default) | Ubuntu 26.10 | 9 months (until July 2027) | validated (live + installation) |
 | `ubuntu-26.04.1` | Ubuntu 26.04.1 LTS | 5 years (until April 2031) | validated (live + installation), see "Showtime on 26.04.1" |
+| `ubuntu-27.04-beta` | Ubuntu 27.04 **beta** (daily image of 2026-11-25) | in development (release planned April 2027) | **beta, not validated**: ISO named `ubuntu-27.04-BETA-…`, no Sky1 kernel from the APT repository yet |
 
 The **Sky1 kernel, its settings and the VPU firmware are the same** whatever the version: they do not
 come from Ubuntu, and their updates come from this project. With an LTS, Ubuntu updates the rest of the
@@ -619,6 +672,10 @@ setting `STATUS="stable"`.
 - A Sky1 kernel **already built**: `linux-image-*-sky1-custom_*.deb` package in `/usr/src/build/sky1-kernel/`
   (procedure above; `--no-dbg` is enough, the `-dbg` package does not go into the ISO).
 - The tools: `sudo ./install-deps.sh --with-iso`.
+- **Fixed Mesa**: the `.deb` packages are not in this repository, and the script stops if they are missing. Take
+  them from the BOOKWORM APT repository (suite of the same Ubuntu version, never the other one) and put them in the
+  `MESA_DIR` folder given by `config/distros/<distro>.conf`, with Ubuntu's `MESA_DEPS` libraries in
+  `MESA_DIR/deps`. To do without and keep Ubuntu's Mesa: `MESA_VERSION=""` in that file.
 - **~35 GB free** under `/usr/src/build/sky1-iso` (the script checks and stops otherwise), plus ~5 GB for the produced ISO.
 - Duration: ~20 to 40 min, mostly recompressing the squashfs layers.
 
@@ -635,6 +692,7 @@ present ISO is checked: a damaged or different ISO stops the script (delete it t
 cd ~/bookworm-sky1-kernel-ubuntu                   # the repository
 sudo iso/build-iso.sh                              # Ubuntu 26.10
 sudo iso/build-iso.sh --distro ubuntu-26.04.1      # Ubuntu 26.04.1 LTS
+sudo iso/build-iso.sh --distro ubuntu-27.04-beta   # Ubuntu 27.04 beta (daily)
 ```
 
 | `build-iso.sh` option | Effect |
@@ -698,7 +756,7 @@ example in `~/Downloads/`).
    ```
 3. Write the ISO, then flush the buffers:
    ```bash
-   ISO=/usr/src/build/sky1-iso/ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261112.iso
+   ISO=/usr/src/build/sky1-iso/ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261231.iso
    sudo dd if="$ISO" of=/dev/sdX bs=4M conv=fsync status=progress
    sync
    ```
@@ -709,9 +767,14 @@ example in `~/Downloads/`).
    sudo cmp -n "$(stat -c %s "$ISO")" "$ISO" /dev/sdX && echo "stick identical to the ISO"
    ```
 
-**With Ventoy**: just copy the `.iso` file to the Ventoy partition (no `dd`). At boot, pick the ISO in
+**With Ventoy**, use version **1.1.17**. On the Orange Pi 6 Plus, 1.1.18 blocks the installer at the disk
+selection, and 1.1.19 gives a black screen after the kernel starts (an ARM tool is missing from it). Just copy the `.iso` file to the Ventoy partition (no `dd`). At boot, pick the ISO in
 the Ventoy menu; if booting fails in normal mode, try Ventoy's GRUB2 mode. If it fails with Ventoy, try a
 stick written with `dd` to find out whether the problem comes from Ventoy.
+
+**Very slow installation?** Some sticks respond slowly right after a large copy, probably while they
+reorganise their data: 19 minutes or more, instead of 7 to 10, to copy the system in our tests. Leave the stick
+plugged in for about an hour after copying the ISO to it, then install.
 
 ### 5. Boot from the stick
 
@@ -747,7 +810,7 @@ finds the disk by itself). To receive updates afterwards, see
 ## 🔄 After installation: staying up to date
 
 The Sky1 kernel and `bookworm-sky1-settings` do not come from Ubuntu's repositories: left as is,
-`apt upgrade` never updates them. The BOOKWORM APT repository provides them (Ubuntu 26.04 LTS and 26.10, arm64).
+`apt upgrade` never updates them. The BOOKWORM APT repository provides them, with the fixed Mesa (Ubuntu 26.04 LTS and 26.10, arm64).
 
 **Add the repository** (once, after installation):
 
@@ -765,14 +828,14 @@ sudo apt update && sudo apt upgrade
 ```
 
 New kernels arrive through the **`linux-image-sky1`** meta-package (like `linux-image-generic` on
-Ubuntu): each kernel's name contains its version (`linux-image-7.3.5-sky1-custom`), so every version is a
+Ubuntu): each kernel's name contains its version (`linux-image-7.4.0-sky1-custom`), so every version is a
 new package, which the meta-package pulls in. The ISO and `install.sh` install it; on a system installed
 before it existed, the `bookworm-sky1-settings` update pulls it in. Use `apt upgrade` (or Software
 Updater), not `apt-get upgrade`, which holds back a new kernel (as with Ubuntu's own kernels).
 
 The new kernel becomes GRUB's default Sky1 entry; the old one stays installed, just below it, as a
 fallback. Once the new one is validated, remove the old one by hand:
-`sudo apt remove linux-image-7.2.11-sky1-custom` (example).
+`sudo apt remove linux-image-7.4.0-sky1-custom` (example).
 
 **Remove the repository** (deletes the sources file and the key; packages already installed stay in place):
 
@@ -866,7 +929,7 @@ All options: `./bookworm-sky1-build.sh --help`, `install/install.sh --help`,
 `config/board.conf`: kernel command line (`KERNEL_CMDLINE`, copied to `/etc/default/bookworm-sky1`),
 modules to load, `KERNEL_DEBUG_INFO` (`yes` by default, to decode an Oops; `no` speeds up the build and
 shrinks the packages), `KERNEL_DBG_PKG`.
-The track (`config/kernels/7.3.5-stable.conf`): version, forced options (`FORCE_BUILTIN`,
+The track (`config/kernels/7.4-stable.conf`): version, forced options (`FORCE_BUILTIN`,
 `FORCE_DISABLED`, `CONFIG_OVERRIDES`), applied fixes.
 
 ---
@@ -902,21 +965,20 @@ bookworm-sky1-kernel-ubuntu/
 ├── config/
 │   ├── board.conf                # board: cmdline, modules, debug info
 │   ├── inject-sky1-config.sh     # injects the Sky1 config into the Ubuntu config
-│   ├── kernels/7.3.5-stable.conf   # track: version, FORCE_BUILTIN/DISABLED, fixes
+│   ├── kernels/7.4-stable.conf     # track: version, FORCE_BUILTIN/DISABLED, fixes
 │   ├── distros/                  # Ubuntu versions for the ISO (26.10, 26.04.1)
 │   ├── sky1/config.sky1-next     # reference Sky1 config (copy of linux-sky1)
 │   ├── udev/                     # USB-C and GPU: no runtime suspend
 │   ├── systemd/sleep.conf.d/     # system suspend blocked
 │   ├── systemd/system/ cpufreq/  # CPU governor (sky1-cpufreq-tune.service), kdump, geoclue (*.service.d)
-│   ├── systemd/user/ vlc/        # VLC on ALSA output (user service)
+│   ├── systemd/user/ vlc/ gnome/ # user services: VLC on ALSA, sound on the connected monitor, frozen gnome-shell
 │   ├── environment.d/            # V4L2 decoders out of GStreamer autoplug, GTK without offload, mutter on GLES
-│   ├── pipewire/ wireplumber/ alsa-card-profile/  # DP/HDMI audio
+│   ├── pipewire/ wireplumber/ alsa-card-profile/ audio/  # DP/HDMI audio
 │   ├── grub/07_sky1              # Sky1 GRUB entries (disk detected by update-grub)
 │   ├── kernel/                   # hook: one DTB per kernel in /boot/dtb
 │   ├── initramfs-tools/          # hook: udev rules in the live initrd (ISO)
 ├── patches/
-│   ├── sky1-7.3.5/               # Sky1 series ported to 7.3.5 (+ README of the conflicts)
-│   ├── sky1-7.3.1/               # Sky1 series ported to 7.3.1 (7.3.1 fallback track)
+│   ├── sky1-7.4/               # Sky1 series ported to 7.4 (+ README of the conflicts)
 │   ├── apply-sky1-patches.sh     # strict application of the series
 │   └── fixes/                    # local 9xxx fixes and DTS/driver fixes (.py)
 ├── firmware/                     # README.md only: origin and licences of the firmware (no binaries)
@@ -930,7 +992,8 @@ bookworm-sky1-kernel-ubuntu/
 │                                 # rapport-testeur.sh (anonymised tester report)
 ├── scripts-addons/               # bookworm-clone.sh (checked cloning), set-locale.sh, usb-rebind-bus10, bookworm-vpu-encode
 ├── tools/portage-sky1/           # tools to port the series to a new kernel
-├── docs/                         # hardware notes, tips, cloning guide (in French), tester guide (FR/EN)
+├── tools/mesa-sky1/              # Mesa (panfrost) fix: patch, build, tests
+├── docs/                         # ISO changelog, hardware notes, tips, cloning guide (in French), tester guide (FR/EN)
 └── LICENSE                       # GPL-2.0
 ```
 
@@ -938,23 +1001,32 @@ bookworm-sky1-kernel-ubuntu/
 
 ## 📊 GPU performance
 
-With the current settings (track `7.3.5-stable`, tuned governor), **glmark2-es2-wayland ≈ 2880** on
-HDMI only (2916 on 7.2.12, 2855 on 7.2.13, 2865 on 7.3.1, 2790 on 7.3.5) (details in the next two tables). Starting measurements, with Ubuntu's original config:
-Ubuntu 26.10, kernel 7.2.11-sky1-custom, Mesa 26.2.4 (panfrost GLES 3.1 / panvk Vulkan 1.4),
-GNOME Wayland session (HDMI 4K + DP 1440p), on 2026-10-16:
+Measured on a GNOME Wayland desktop (glmark2, 800×600 window), with the settings installed by default:
 
-| Test | Result |
-|------|----------|
-| glmark2-es2-wayland (800×600, default) | 1743 |
-| glmark2-es2-wayland (1920×1080) | 1434 |
-| vkmark (Wayland) | 2641 |
+| Kernel | Mesa | Display | glmark2 |
+|---|---|---|---|
+| **7.4 (current)** | **26.2.4 fixed (`+sky1`)** | DisplayPort 4K | **3761 to 3827** |
+| 7.4 with `cpuidle.off=1` | 26.2.4 fixed (`+sky1`) | DisplayPort 4K | 3703 |
+| 7.3.5 | Ubuntu's 26.2.4 | HDMI 4K | 2790 |
+| 7.3.1 | Ubuntu's 26.2.4 | HDMI 4K | 2865 |
+| 7.2.13 | Ubuntu's 26.2.4 | HDMI 4K | 2855 |
+| 7.2.12 | Ubuntu's 26.2.4 | HDMI 4K | 2916 |
+| 7.2.11, original Ubuntu config | Ubuntu's 26.2.4 | HDMI 4K | ~2140 |
 
-For comparison, on Gentoo (6.18/6.19, Mesa 25.x/26.1): glmark2-es2-drm ~3079,
-glmark2-es2-wayland 2982, Vulkan Buffer Fill/Copy (256 MB) 37.4 / 21.4 GB/s, kmscube ~60 fps (vsync).
+The current score is about **35 %** above the 7.3.5 one. The kernel, Mesa and the display changed at the same
+time: the share of each was not measured. Scores vary by a few percent from one run to the next.
+`cpuidle.off=1` is only for boards that reboot by themselves (see the limitations).
+
+Other measurements, only made at the start (7.2.11, Ubuntu config, HDMI 4K + DP 1440p, 2026-10-16):
+glmark2 1743 at 800×600 and 1434 at 1920×1080, vkmark 2641. For comparison, on Gentoo (6.18/6.19,
+Mesa 25.x/26.1): glmark2-es2-drm ~3079, glmark2-es2-wayland 2982.
+
+The next two parts explain the chosen settings. Their figures date from October 2026 (kernel 7.2.11, HDMI
+only): compare them with each other, not with the table above.
 
 ### Kernel config: timer and preemption
 
-The 1743 above came from the dual display; on HDMI only, the Ubuntu config gives ~2140. A bisection
+With two displays, the Ubuntu config gave 1743; on HDMI only, it gives ~2140. A bisection
 (2026-10-17, glmark2-es2-wayland 800×600, HDMI only) showed that most of the gap came from the Ubuntu
 kernel's timer and preemption (1000 Hz, `NO_HZ_FULL`, dynamic "lazy" preemption):
 
@@ -966,7 +1038,7 @@ kernel's timer and preemption (1000 Hz, `NO_HZ_FULL`, dynamic "lazy" preemption)
 | + `init_on_alloc=0 hardened_usercopy=off` (at boot) | ~2561 |
 | all Ubuntu hardening off (Gentoo config) | ~2645 |
 
-The `7.3.5-stable` track takes Gentoo's timer and preemption and turns UBSAN off (no cost, a bug
+The `7.4-stable` track takes Gentoo's timer and preemption and turns UBSAN off (no cost, a bug
 detection tool). **The other Ubuntu hardening options are kept**: they cost ~5 % in total.
 If you prefer ~2 % more in exchange for a little security, add `init_on_alloc=0 hardened_usercopy=off`
 to the `linux` line of the GRUB entry (`randomize_kstack_offset=off` brings nothing).

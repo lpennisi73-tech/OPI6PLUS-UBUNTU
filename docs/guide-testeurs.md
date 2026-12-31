@@ -11,15 +11,16 @@ marchent aussi sur **d'autres cartes, écrans, disques et alimentations**.
 
 | Fichier | Ubuntu | SHA256 |
 |---|---|---|
-| `ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261112.iso` | 26.10 | `9e806479236dd550056f4a07be66f27c16497d36a4e1f4b716f7f6d57edc8051` |
-| `ubuntu-26.04.1-bookworm-sky1-orangepi6plus-arm64-20261112.iso` | 26.04.1 LTS | `96d5cba7997768f2f1b1f85c6d696dd97e50670b38c7c6bbd6dfe12b33e9c288` |
+| `ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261231.iso` | 26.10 | `cc2861243be2119aeefc5baa6d43f26b562863b227dc3ef132426b3b39e12bdb` |
+| `ubuntu-26.04.1-bookworm-sky1-orangepi6plus-arm64-20261231.iso` | 26.04.1 LTS | `7f017ff44b393ec017028356c6b66b7f2d401cbe6d7454da3c9644ae66e917d4` |
 
-Noyau 7.3.1-sky1-custom (paquet 7.3.1-2), réglages `bookworm-sky1-settings` 1.1.39.
+Noyau 7.4.0-sky1-custom (paquet 7.4-4), réglages `bookworm-sky1-settings` 1.1.42, Mesa 26.2.4 corrigé.
+Nouveautés : [changelog-iso.md](changelog-iso.md).
 
 Vérifier le fichier reçu (le résultat doit être identique à la colonne SHA256) :
 
 ```bash
-sha256sum ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261112.iso
+sha256sum ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261231.iso
 ```
 
 ## 1. Préparer une clé USB (8 Go ou plus)
@@ -28,7 +29,7 @@ sha256sum ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261112.iso
 
 ```bash
 lsblk -o NAME,SIZE,MODEL,TRAN          # la clé : TRAN = usb (souvent sda ou sdb)
-ISO=ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261112.iso
+ISO=ubuntu-26.10-bookworm-sky1-orangepi6plus-arm64-20261231.iso
 sudo umount /dev/sdX?*                 # sdX = la clé
 sudo dd if="$ISO" of=/dev/sdX bs=4M conv=fsync status=progress
 sudo cmp -n "$(stat -c %s "$ISO")" "$ISO" /dev/sdX && echo "clé identique à l'ISO"
@@ -36,10 +37,12 @@ sudo cmp -n "$(stat -c %s "$ISO")" "$ISO" /dev/sdX && echo "clé identique à l'
 
 Sous Windows ou macOS : balenaEtcher ou Rufus (mode image DD).
 
-**Avec Ventoy** : copier le fichier `.iso` sur la clé Ventoy. Utiliser une clé en bon état : un vieux
+**Avec Ventoy**, prendre la version **1.1.17** : la 1.1.18 bloque l'installateur au choix du disque et la
+1.1.19 donne un écran noir sur cette carte. Copier le fichier `.iso` sur la clé Ventoy. Utiliser une clé en bon état : un vieux
 support (ou un SSD en boîtier USB fatigué) donne des pannes **différentes à chaque démarrage** qui font
 croire à un défaut de l'ISO. En cas de comportement bizarre avec Ventoy, réessayer avec une clé écrite
-par `dd` avant de signaler le problème.
+par `dd` avant de signaler le problème. Après la copie de l'ISO, laisser la clé branchée environ une heure
+avant d'installer : certaines clés sont très lentes juste après une grosse copie.
 
 ## 2. Démarrer en live (sans rien installer)
 
@@ -91,6 +94,9 @@ Notez aussi votre matériel : quantité de mémoire de la carte, version du BIOS
 - **Écran HDMI noir au démarrage** : bug du BIOS, Ctrl+Alt+Suppr.
 - **Showtime sur Ubuntu 26.04.1** : vidéo saccadée quand les commandes sont affichées par-dessus
   (fluide quand elles disparaissent). VLC est fluide.
+- **Redémarrage brutal, sans aucun message** : touche certaines cartes. Le réglage `cpuidle.off=1`, en cours
+  d'essai, semble l'éviter (voir « Redémarrages brutaux » dans le README). Dites-nous si votre carte le
+  fait, et si ce réglage change quelque chose.
 - **HDR désactivé** : l'activer faisait planter le bureau.
 - **Blocage du GPU, rare** : surtout avec 3 ou 4 vidéos en même temps. Le GPU est remis en route tout seul
   en quelques secondes ; la session GNOME est gardée ou relancée (retour à l'écran de connexion). Ce cas

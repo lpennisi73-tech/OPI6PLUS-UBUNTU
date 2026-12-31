@@ -1,0 +1,46 @@
+#!/bin/bash
+# BOOKWORM Sky1 — signale à WirePlumber la sortie audio de l'écran branché (DisplayPort ou HDMI).
+#
+# La carte cix_sky1 expose ses deux sorties en permanence (profil Pro Audio), sans dire laquelle a un
+# écran. Ce service lit l'état des connecteurs et l'écrit dans les métadonnées PipeWire
+# (clé sky1.connected.audio.sink) ; le script WirePlumber sky1/default-sink.lua s'en sert comme sortie
+# par défaut tant que l'utilisateur n'en a pas choisi une dans GNOME.
+set -u
+DRM_DIR="${SKY1_DRM_DIR:-/sys/class/drm}"
+INTERVAL="${SKY1_AUDIO_INTERVAL:-3}"
+KEY=sky1.connected.audio.sink
+SINK=alsa_output.platform-sound.pro-output
+
+connected() {   # connected <motif du connecteur>
+    local f state
+    for f in "${DRM_DIR}"/card*-"$1"/status; do
+        [[ -r "$f" ]] && read -r state < "$f" && [[ "$state" == connected ]] && return 0
+    done
+    return 1
+}
+
+published() {   # valeur actuellement publiée est bien $1 ?
+    pw-metadata 0 "$KEY" 2>/dev/null | grep -qF "value:'$1'"
+}
+
+last="" candidate=""
+while :; do
+    # Les deux écrans branchés : HDMI (comportement précédent). Aucun (écran éteint ou en veille) :
+    # on garde la dernière sortie.
+    if connected 'HDMI-A-1'; then now="${SINK}-1"
+    elif connected 'DP-1'; then now="${SINK}-0"
+    else now="$last"; fi
+
+    # Un changement doit tenir deux relevés de suite (un écran qui se rallume se débranche un instant)
+    if [[ -n "$now" && "$now" != "$last" ]]; then
+        if [[ -z "$last" || "$now" == "$candidate" ]]; then
+            pw-metadata 0 "$KEY" "$now" >/dev/null 2>&1
+            if published "$now"; then
+                echo "écran branché : sortie audio ${now}"
+                last="$now"
+            fi
+        fi
+    fi
+    candidate="$now"
+    sleep "$INTERVAL"
+done

@@ -1,0 +1,63 @@
+#!/bin/bash
+# =============================================================================
+# sky1-shell-watchdog — relance la session GNOME quand gnome-shell reste bloqué après
+# la perte d'Xwayland (paquet bookworm-sky1-settings)
+#
+# Défaut de mutter 51 (pas du noyau) : quand Xwayland meurt (plantage de Mesa après une
+# remise à zéro du GPU, ou autre) alors qu'une application X11 est ouverte, le fil principal
+# de gnome-shell attend sans fin une réponse d'Xwayland (XIfEvent dans
+# meta_x11_display_get_current_time_roundtrip) : écran figé, 100 % d'un cœur, seul un
+# redémarrage ou un accès SSH s'en sortait. Même défaut signalé pour Ubuntu 26.04
+# (Launchpad 2161835).
+#
+# Ce service utilisateur (bookworm-sky1-shell-watchdog.service) regarde toutes les 10 s le
+# temps processeur du fil principal de gnome-shell (lecture de /proc, rien d'autre tant que
+# tout va bien). gnome-shell n'est tué que si TOUT est réuni :
+#   - le fil principal a tourné à plus de 90 % pendant 3 relevés de suite (30 s) ;
+#   - le journal de ce gnome-shell contient « Connection to xwayland lost » ou
+#     « X Wayland crashed » ;
+#   - gnome-shell ne répond plus sur le bus de session (lecture d'une propriété, 5 s).
+# Alors : SIGKILL ; gnome-session ferme la session et GDM revient (avec l'accélération).
+# Les applications de la session sont perdues, mais pas la machine.
+# Désactiver : systemctl --user mask bookworm-sky1-shell-watchdog.service
+# =============================================================================
+set -u
+INTERVAL=10      # secondes entre deux relevés
+BUSY_PCT=90      # seuil de charge du fil principal
+STRIKES=3        # relevés chargés de suite avant les autres contrôles
+HZ=$(getconf CLK_TCK)
+
+log() { echo "$*"; }
+
+cpu_ticks() {   # utime+stime du fil principal ($1 = PID)
+    local s
+    s=$(cat "/proc/$1/task/$1/stat" 2>/dev/null) || return 1
+    s=${s##*) }               # retire « pid (comm) »
+    set -- $s
+    echo $(( ${12} + ${13} ))
+}
+
+pid=""; prev=""; strikes=0
+while sleep "$INTERVAL"; do
+    cur=$(pgrep -o -u "$(id -u)" -x gnome-shell) || { pid=""; prev=""; strikes=0; continue; }
+    if [ "$cur" != "$pid" ]; then pid=$cur; prev=$(cpu_ticks "$pid") || prev=""; strikes=0; continue; fi
+    now=$(cpu_ticks "$pid") || { pid=""; continue; }
+    [ -n "$prev" ] || { prev=$now; continue; }
+    pct=$(( (now - prev) * 100 / (HZ * INTERVAL) )); prev=$now
+    if [ "$pct" -lt "$BUSY_PCT" ]; then strikes=0; continue; fi
+    strikes=$((strikes + 1))
+    [ "$strikes" -ge "$STRIKES" ] || continue
+
+    # Perte d'Xwayland dans le journal de CE gnome-shell ?
+    journalctl --user -q -o cat _PID="$pid" -g 'Connection to xwayland lost|X Wayland crashed' \
+        2>/dev/null | grep -q . || continue
+    # Répond-il encore ? (une propriété est servie par le fil principal ; Peer.Ping ne l'est pas)
+    if timeout 8 gdbus call --session --timeout 5 --dest org.gnome.Shell \
+        --object-path /org/gnome/Shell --method org.freedesktop.DBus.Properties.Get \
+        org.gnome.Shell ShellVersion >/dev/null 2>&1; then
+        strikes=0; continue
+    fi
+    log "gnome-shell (PID $pid) bloqué après la perte d'Xwayland (fil principal à ${pct} % depuis $((strikes * INTERVAL)) s, ne répond plus) : arrêt forcé, la session va se fermer."
+    kill -KILL "$pid"
+    pid=""; prev=""; strikes=0
+done

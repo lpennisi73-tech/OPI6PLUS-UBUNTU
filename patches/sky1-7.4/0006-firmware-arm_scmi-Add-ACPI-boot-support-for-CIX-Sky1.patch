@@ -1,0 +1,345 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Entrpi <entrpi@proton.me>
+Date: Mon, 16 Feb 2026 17:34:32 +1100
+Subject: [PATCH] firmware: arm_scmi: Add ACPI boot support for CIX Sky1
+
+Add ACPI shared memory discovery, mailbox channel validation,
+and ACPI boot support for the SCMI firmware transport on Sky1.
+
+[rebased on Linux 7.2 by BOOKWORM: context refreshed]
+
+[ported to Linux 7.2 by BOOKWORM: conflicts with upstream 7.2 resolved]
+
+[ported to Linux 7.4 by BOOKWORM: conflicts with upstream resolved]
+---
+ 6 files changed, 184 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/firmware/Kconfig b/drivers/firmware/Kconfig
+index 43e2e2a64594500b4e8352a207ecf07f168a3fbb..92c210bd2bf8e718c9a773fd5056dcd2b93f771a 100644
+--- a/drivers/firmware/Kconfig
++++ b/drivers/firmware/Kconfig
+@@ -314,5 +314,6 @@ source "drivers/firmware/samsung/Kconfig"
+ source "drivers/firmware/smccc/Kconfig"
+ source "drivers/firmware/tegra/Kconfig"
+ source "drivers/firmware/xilinx/Kconfig"
++source "drivers/firmware/cix/Kconfig"
+ 
+ endmenu
+diff --git a/drivers/firmware/Makefile b/drivers/firmware/Makefile
+index 50b3383131522d43179e1ecfe2887da9f9d5dad9..8e6f9514172b0af341b68277c684d830f5d8e98d 100644
+--- a/drivers/firmware/Makefile
++++ b/drivers/firmware/Makefile
+@@ -41,3 +41,4 @@ obj-y				+= samsung/
+ obj-y				+= smccc/
+ obj-y				+= tegra/
+ obj-y				+= xilinx/
++obj-y				+= cix/
+diff --git a/drivers/firmware/arm_scmi/bus.c b/drivers/firmware/arm_scmi/bus.c
+index 7613ea2893ef927df9c54023256e78f6abfdc418..495468efa086c5e5b8eed6283c14cee7fab24ef5 100644
+--- a/drivers/firmware/arm_scmi/bus.c
++++ b/drivers/firmware/arm_scmi/bus.c
+@@ -9,6 +9,7 @@
+ 
+ #include <linux/types.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/property.h>
+ #include <linux/kernel.h>
+ #include <linux/slab.h>
+@@ -570,8 +571,12 @@ _scmi_device_create(struct fwnode_handle *fwnode, struct device *parent,
+ {
+ 	struct scmi_device *sdev;
+ 
+-	/* The perf device is only needed when it provides power domains. */
+-	if (protocol == SCMI_PROTOCOL_PERF && !strcmp(name, "perf") &&
++	/*
++	 * The perf device is only needed when it provides power domains.
++	 * ACPI (CIX Sky1) has no #power-domain-cells: always create it there.
++	 */
++	if (is_of_node(fwnode) &&
++	    protocol == SCMI_PROTOCOL_PERF && !strcmp(name, "perf") &&
+ 	    !fwnode_property_present(fwnode, "#power-domain-cells"))
+ 		return NULL;
+ 
+diff --git a/drivers/firmware/arm_scmi/driver.c b/drivers/firmware/arm_scmi/driver.c
+index b753a02f1358a1a2bfc605189daee04919aab320..03d660e5f1336fcc6d8b91b677b261858f347e6c 100644
+--- a/drivers/firmware/arm_scmi/driver.c
++++ b/drivers/firmware/arm_scmi/driver.c
+@@ -3317,6 +3317,33 @@ static void scmi_device_check_create(struct fwnode_handle *fwnode, int prot_id,
+ 				     NULL);
+ }
+ 
++/*
++ * CIX Sky1 (CIXHA006, mailbox transport): the ACPI tables do not describe the
++ * protocols, so enumerate the ones reported by the firmware through the base
++ * protocol. They all share the base transport channel.
++ */
++static void scmi_acpi_enumerate_protocols(struct scmi_info *info)
++{
++	struct fwnode_handle *fwnode = dev_fwnode(info->dev);
++	int i;
++
++	if (strcmp(scmi_acpi_device_hid(ACPI_COMPANION(info->dev)), "CIXHA006"))
++		return;
++
++	for (i = 0; i < info->version.num_protocols; i++) {
++		u8 prot_id = info->protocols_imp[i];
++
++		if (!FIELD_FIT(MSG_PROTOCOL_ID_MASK, prot_id) ||
++		    idr_find(&info->active_protocols, prot_id))
++			continue;
++
++		if (scmi_txrx_setup(info, fwnode, prot_id))
++			continue;
++
++		scmi_device_check_create(fwnode, prot_id, info, false);
++	}
++}
++
+ static int scmi_probe(struct platform_device *pdev)
+ {
+ 	int ret, idx;
+@@ -3459,6 +3486,8 @@ static int scmi_probe(struct platform_device *pdev)
+ 			scmi_device_check_create(dev_fwnode(dev), prot_id,
+ 						 info, false);
+ 		}
++
++		scmi_acpi_enumerate_protocols(info);
+ 	}
+ 
+ 	return 0;
+diff --git a/drivers/firmware/arm_scmi/shmem.c b/drivers/firmware/arm_scmi/shmem.c
+index dadb37557f8aee25465e1a423dfcb4a889852434..64312723110048bea07e3396a8f71776b906530c 100644
+--- a/drivers/firmware/arm_scmi/shmem.c
++++ b/drivers/firmware/arm_scmi/shmem.c
+@@ -5,11 +5,13 @@
+  * Copyright (C) 2019-2024 ARM Ltd.
+  */
+ 
++#include <linux/acpi.h>
+ #include <linux/ktime.h>
+ #include <linux/io.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+ #include <linux/processor.h>
++#include <linux/property.h>
+ #include <linux/types.h>
+ 
+ #include <linux/bug.h>
+@@ -191,6 +193,93 @@ static bool shmem_channel_intr_enabled(struct scmi_shared_mem __iomem *shmem)
+ 	return ioread32(&shmem->flags) & SCMI_SHMEM_FLAG_INTR_ENABLED;
+ }
+ 
++#ifdef CONFIG_ACPI
++static void __iomem *shmem_acpi_setup_iomap(struct scmi_chan_info *cinfo,
++					     struct device *dev, bool tx,
++					     struct resource *res,
++					     struct scmi_shmem_io_ops **ops)
++{
++	struct fwnode_reference_args args;
++	struct resource_entry *rentry;
++	const char *desc = tx ? "Tx" : "Rx";
++	int idx = tx ? 0 : 1;
++	struct acpi_device *adev;
++	struct resource lres = {};
++	resource_size_t size;
++	void __iomem *addr;
++	LIST_HEAD(res_list);
++	int ret;
++
++	if (!res)
++		res = &lres;
++
++	ret = fwnode_property_get_reference_args(dev_fwnode(cinfo->dev),
++						 "shmem", NULL, 0, idx, &args);
++	if (ret) {
++		dev_err(cinfo->dev,
++			"failed to get SCMI %s shmem reference\n", desc);
++		return IOMEM_ERR_PTR(ret);
++	}
++
++	if (!is_acpi_device_node(args.fwnode)) {
++		fwnode_handle_put(args.fwnode);
++		return IOMEM_ERR_PTR(-EINVAL);
++	}
++
++	adev = to_acpi_device_node(args.fwnode);
++
++	ret = acpi_dev_get_resources(adev, &res_list, NULL, NULL);
++	if (ret <= 0) {
++		fwnode_handle_put(args.fwnode);
++		return IOMEM_ERR_PTR(ret ? ret : -EINVAL);
++	}
++
++	addr = IOMEM_ERR_PTR(-ENODEV);
++	list_for_each_entry(rentry, &res_list, node) {
++		if (resource_type(rentry->res) != IORESOURCE_MEM)
++			continue;
++
++		*res = *rentry->res;
++		size = resource_size(res);
++		if (cinfo->max_msg_size + SCMI_SHMEM_LAYOUT_OVERHEAD > size) {
++			dev_err(dev, "misconfigured SCMI shared memory\n");
++			addr = IOMEM_ERR_PTR(-ENOSPC);
++			break;
++		}
++
++		addr = devm_ioremap(dev, res->start, size);
++		if (!addr) {
++			dev_err(dev,
++				"failed to ioremap SCMI %s shared memory\n",
++				desc);
++			addr = IOMEM_ERR_PTR(-EADDRNOTAVAIL);
++		}
++		break;
++	}
++
++	acpi_dev_free_resource_list(&res_list);
++
++	if (!IS_ERR(addr)) {
++		u32 reg_io_width = 4;
++
++		fwnode_property_read_u32(args.fwnode,
++					"reg-io-width", &reg_io_width);
++		switch (reg_io_width) {
++		case 4:
++			*ops = &shmem_io_ops32;
++			break;
++		default:
++			*ops = &shmem_io_ops_default;
++			break;
++		}
++	}
++
++	fwnode_handle_put(args.fwnode);
++
++	return addr;
++}
++#endif
++
+ static void __iomem *shmem_setup_iomap(struct scmi_chan_info *cinfo,
+ 				       struct device *dev, bool tx,
+ 				       struct resource *res,
+@@ -204,6 +293,14 @@ static void __iomem *shmem_setup_iomap(struct scmi_chan_info *cinfo,
+ 	void __iomem *addr;
+ 	u32 reg_io_width;
+ 
++	if (!cdev->of_node) {
++#ifdef CONFIG_ACPI
++		return shmem_acpi_setup_iomap(cinfo, dev, tx, res, ops);
++#else
++		return IOMEM_ERR_PTR(-ENODEV);
++#endif
++	}
++
+ 	struct device_node *shmem __free(device_node) = of_parse_phandle(cdev->of_node,
+ 		"shmem", idx);
+ 
+diff --git a/drivers/firmware/arm_scmi/transports/mailbox.c b/drivers/firmware/arm_scmi/transports/mailbox.c
+index b12bd07c2867c618dbc49f40baaccde3dcb726ed..c53418445899f5543bf32c710f18514880c130d6 100644
+--- a/drivers/firmware/arm_scmi/transports/mailbox.c
++++ b/drivers/firmware/arm_scmi/transports/mailbox.c
+@@ -12,6 +12,7 @@
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+ #include <linux/platform_device.h>
++#include <linux/property.h>
+ #include <linux/slab.h>
+ 
+ #include "../common.h"
+@@ -83,8 +84,9 @@ mailbox_chan_available(struct fwnode_handle *fwnode, int prot_id, int idx)
+ 	int num_mb;
+ 	struct device_node *of_node = to_of_node(fwnode);
+ 
++	/* ACPI: only the base channel is described, other protocols share it */
+ 	if (!of_node)
+-		return false;
++		return prot_id == SCMI_PROTOCOL_BASE;
+ 
+ 	/*
+ 	 * Just check if bidirrectional channels are involved, and check the
+@@ -99,6 +101,20 @@ mailbox_chan_available(struct fwnode_handle *fwnode, int prot_id, int idx)
+ 					   "#mbox-cells", idx, NULL);
+ }
+ 
++static int fwnode_count_references(struct fwnode_handle *fwnode,
++				   const char *prop, unsigned int nargs)
++{
++	struct fwnode_reference_args args;
++	int count = 0;
++
++	while (!fwnode_property_get_reference_args(fwnode, prop, NULL,
++						   nargs, count, &args)) {
++		fwnode_handle_put(args.fwnode);
++		count++;
++	}
++	return count;
++}
++
+ /**
+  * mailbox_chan_validate  - Validate transport configuration and map channels
+  *
+@@ -123,8 +139,22 @@ static int mailbox_chan_validate(struct device *cdev, int *a2p_rx_chan,
+ 	int num_mb, num_sh, ret = 0;
+ 	struct device_node *np = cdev->of_node;
+ 
+-	num_mb = of_count_phandle_with_args(np, "mboxes", "#mbox-cells");
+-	num_sh = of_count_phandle_with_args(np, "shmem", NULL);
++	if (np) {
++		num_mb = of_count_phandle_with_args(np, "mboxes",
++						    "#mbox-cells");
++		num_sh = of_count_phandle_with_args(np, "shmem", NULL);
++	} else {
++		struct fwnode_handle *fwnode = dev_fwnode(cdev);
++
++		/*
++		 * In ACPI mode, count mailbox and shmem references from
++		 * _DSD properties.  Each mbox reference has one integer
++		 * argument (the channel index), shmem references are bare.
++		 */
++		num_mb = fwnode_count_references(fwnode, "mboxes", 1);
++		num_sh = fwnode_count_references(fwnode, "shmem", 0);
++	}
++
+ 	dev_dbg(cdev, "Found %d mboxes and %d shmems !\n", num_mb, num_sh);
+ 
+ 	/* Bail out if mboxes and shmem descriptors are inconsistent */
+@@ -132,13 +162,13 @@ static int mailbox_chan_validate(struct device *cdev, int *a2p_rx_chan,
+ 	    (num_mb == 1 && num_sh != 1) || (num_mb == 3 && num_sh != 2) ||
+ 	    (num_mb == 4 && num_sh != 2)) {
+ 		dev_warn(cdev,
+-			 "Invalid channel descriptor for '%pOF' - mbs:%d  shm:%d\n",
+-			 np, num_mb, num_sh);
++			 "Invalid channel descriptor for '%pfwf' - mbs:%d  shm:%d\n",
++			 dev_fwnode(cdev), num_mb, num_sh);
+ 		return -EINVAL;
+ 	}
+ 
+ 	/* Bail out if provided shmem descriptors do not refer distinct areas  */
+-	if (num_sh > 1) {
++	if (np && num_sh > 1) {
+ 		struct device_node *np_tx __free(device_node) =
+ 					of_parse_phandle(np, "shmem", 0);
+ 		struct device_node *np_rx __free(device_node) =
+@@ -399,8 +429,19 @@ static const struct of_device_id scmi_of_match[] = {
+ };
+ MODULE_DEVICE_TABLE(of, scmi_of_match);
+ 
+-DEFINE_SCMI_TRANSPORT_DRIVER(scmi_mailbox, scmi_mailbox_driver,
+-			     scmi_mailbox_desc, scmi_of_match, core);
++#ifdef CONFIG_ACPI
++static const struct acpi_device_id scmi_acpi_match[] = {
++	{ "CIXHA006", 0 },
++	{ /* Sentinel */ },
++};
++MODULE_DEVICE_TABLE(acpi, scmi_acpi_match);
++#else
++#define scmi_acpi_match NULL
++#endif
++
++__DEFINE_SCMI_TRANSPORT_DRIVER(scmi_mailbox, scmi_mailbox_driver,
++			       scmi_mailbox_desc, scmi_of_match,
++			       scmi_acpi_match, core);
+ module_platform_driver(scmi_mailbox_driver);
+ 
+ MODULE_AUTHOR("Sudeep Holla <sudeep.holla@arm.com>");

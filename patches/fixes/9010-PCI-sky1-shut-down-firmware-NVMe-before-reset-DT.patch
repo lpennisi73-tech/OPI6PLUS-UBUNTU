@@ -1,0 +1,309 @@
+Subject: PCI: sky1: shut the firmware's NVMe down before the PCIe driver resets it (DT)
+
+The UEFI firmware leaves the NVMe controller enabled when it starts Linux.
+The Sky1 PCIe driver then asserts PERST# and resets the port without shutting
+the drive down, which adds one SMART "Unsafe Shutdowns" per boot.
+
+Shut the controller down normally at subsys_initcall_sync, before any PHY or
+PCIe driver binds. Devicetree port of the ACPI hand-off by jbuck2005
+(https://github.com/cixtech/cix-linux-main/pull/106), which never runs with
+acpi=off. sky1_pcie_nvme_handoff_dt=0 turns it off.
+
+Tested on an Orange Pi 6 Plus (BIOS 1.4, Kingston SKC3000, Linux 7.4): 10
+reboots in a row with the counter unchanged (shutdown in 12-16 ms), and +1 again
+with sky1_pcie_nvme_handoff_dt=0.
+---
+diff --git a/drivers/pci/controller/cadence/Makefile b/drivers/pci/controller/cadence/Makefile
+--- a/drivers/pci/controller/cadence/Makefile
++++ b/drivers/pci/controller/cadence/Makefile
+@@ -8,3 +8,4 @@
+ pcie-sky1-objs := pci-sky1.o pci-sky1-debugfs.o
+ obj-$(CONFIG_PCI_SKY1) += pcie-sky1.o
+ obj-$(CONFIG_PCI_SKY1) += pci-sky1-acpi.o
++obj-$(CONFIG_PCI_SKY1) += pci-sky1-handoff-dt.o
+diff --git a/drivers/pci/controller/cadence/pci-sky1-handoff-dt.c b/drivers/pci/controller/cadence/pci-sky1-handoff-dt.c
+--- /dev/null
++++ b/drivers/pci/controller/cadence/pci-sky1-handoff-dt.c
+@@ -0,0 +1,282 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * CIX Sky1: shut the firmware's NVMe down before the PCIe driver resets it
++ * (devicetree boot).
++ *
++ * The UEFI firmware loads GRUB, the kernel and the initrd from the NVMe drive
++ * and leaves its controller enabled and the link up at ExitBootServices. The
++ * Sky1 host driver then asserts PERST# and resets the controller and PHY.
++ * Nothing shut the drive down first, so it counts one unsafe shutdown per boot.
++ *
++ * At subsys_initcall_sync, before any PHY or PCIe driver binds, request a
++ * normal shutdown (CC.SHN), wait for CSTS.SHST complete, then disable the
++ * controller and its bus mastering.
++ *
++ * Nothing behind a port is touched unless the RCSU status, read without going
++ * through the controller, shows its link up: an access to a controller still
++ * in reset is an SError.
++ *
++ * Devicetree port of the ACPI hand-off by jbuck2005:
++ * https://github.com/cixtech/cix-linux-main/pull/106
++ *
++ * "sky1_pcie_nvme_handoff_dt=0" on the command line turns this off.
++ */
++
++#define pr_fmt(fmt) "sky1-nvme-handoff: " fmt
++
++#include <linux/acpi.h>
++#include <linux/bits.h>
++#include <linux/crash_dump.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/kstrtox.h>
++#include <linux/ktime.h>
++#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/pci_ids.h>
++#include <linux/pci_regs.h>
++#include <linux/sizes.h>
++
++#define SKY1_RCSU_STATUS		0x400
++#define SKY1_LTSSM(v)			(((v) >> 10) & 0x3f)
++#define SKY1_LTSSM_L0			0x10
++#define SKY1_LTSSM_L1_IDLE		0x18	/* 0x10-0x18: L0, L0s, L1 */
++#define SKY1_IP_DBG_STS_0		0x1420
++#define SKY1_LINK_COMPLETE		BIT(0)
++
++#define SKY1_NVME_VS			0x08
++#define SKY1_NVME_CC			0x14
++#define SKY1_NVME_CSTS			0x1c
++#define SKY1_NVME_CC_EN			BIT(0)
++#define SKY1_NVME_CC_SHN_MASK		(3 << 14)
++#define SKY1_NVME_CC_SHN_NORMAL		(1 << 14)
++#define SKY1_NVME_CSTS_RDY		BIT(0)
++#define SKY1_NVME_CSTS_CFS		BIT(1)
++#define SKY1_NVME_CSTS_SHST_MASK	(3 << 2)
++#define SKY1_NVME_CSTS_SHST_CMPLT	(2 << 2)
++#define SKY1_NVME_TIMEOUT_US		(10 * USEC_PER_SEC)
++
++/* RCSU status block of each port, by "sky1,pcie-ctrl-id" */
++static const u32 sky1_status_sub[] __initconst = {
++	0x00,	/* 0: x8 */
++	0x00,	/* 1: x4 */
++	0x40,	/* 2: x2 */
++	0x80,	/* 3: x1_1 */
++	0x60,	/* 4: x1_0 */
++};
++
++static bool sky1_handoff_on __initdata = true;
++
++static int __init sky1_handoff_setup(char *str)
++{
++	return kstrtobool(str, &sky1_handoff_on) == 0;
++}
++__setup("sky1_pcie_nvme_handoff_dt=", sky1_handoff_setup);
++
++static bool __init sky1_ltssm_up(u32 status)
++{
++	return SKY1_LTSSM(status) >= SKY1_LTSSM_L0 &&
++	       SKY1_LTSSM(status) <= SKY1_LTSSM_L1_IDLE;
++}
++
++static int __init sky1_get_res(struct device_node *np, const char *name,
++			       struct resource *res)
++{
++	int i = of_property_match_string(np, "reg-names", name);
++
++	return i < 0 ? i : of_address_to_resource(np, i, res);
++}
++
++/* PCI bus address to CPU address, 0 if nothing maps it */
++static u64 __init sky1_bus_to_cpu(struct device_node *np,
++				  const struct resource *msg, u64 addr)
++{
++	struct of_pci_range_parser parser;
++	struct of_pci_range range;
++
++	if (!of_pci_range_parser_init(&parser, np)) {
++		for_each_of_pci_range(&parser, &range) {
++			if ((range.flags & IORESOURCE_TYPE_BITS) != IORESOURCE_MEM)
++				continue;
++			if (addr >= range.pci_addr &&
++			    addr + SZ_4K <= range.pci_addr + range.size)
++				return range.cpu_addr + (addr - range.pci_addr);
++		}
++	}
++
++	/*
++	 * The Orange Pi 6 firmware leaves BAR0 at the start of the port's
++	 * aperture, in the message range below the windows, mapped 1:1.
++	 */
++	if (msg && addr >= msg->start && addr + SZ_4K - 1 <= msg->end)
++		return addr;
++	return 0;
++}
++
++static void __init sky1_nvme_shutdown(struct device_node *np,
++				      void __iomem *cfg, void __iomem *bar)
++{
++	u32 vs, cc, csts;
++	ktime_t t0;
++	u16 cmd;
++
++	vs = readl(bar + SKY1_NVME_VS);
++	cc = readl(bar + SKY1_NVME_CC);
++	csts = readl(bar + SKY1_NVME_CSTS);
++
++	if (vs == ~0U || (vs >> 16) < 1 || (vs >> 16) > 2 || csts == ~0U) {
++		pr_warn("%pOF: skipped, no NVMe registers (VS 0x%x, CSTS 0x%x)\n",
++			np, vs, csts);
++		return;
++	}
++	if (!(cc & SKY1_NVME_CC_EN) || !(csts & SKY1_NVME_CSTS_RDY) ||
++	    (csts & SKY1_NVME_CSTS_SHST_MASK) == SKY1_NVME_CSTS_SHST_CMPLT) {
++		pr_info("%pOF: controller already stopped (CC 0x%x, CSTS 0x%x)\n",
++			np, cc, csts);
++		return;
++	}
++	if (csts & SKY1_NVME_CSTS_CFS) {
++		pr_warn("%pOF: skipped, controller in fatal status (CC 0x%x, CSTS 0x%x)\n",
++			np, cc, csts);
++		return;
++	}
++
++	t0 = ktime_get();
++	cc = (cc & ~SKY1_NVME_CC_SHN_MASK) | SKY1_NVME_CC_SHN_NORMAL;
++	writel(cc, bar + SKY1_NVME_CC);
++	if (readl_poll_timeout(bar + SKY1_NVME_CSTS, csts,
++			       csts == ~0U ||
++			       (csts & SKY1_NVME_CSTS_SHST_MASK) ==
++					SKY1_NVME_CSTS_SHST_CMPLT,
++			       1000, SKY1_NVME_TIMEOUT_US) || csts == ~0U) {
++		pr_warn("%pOF: shutdown did not complete in %lld ms (CSTS 0x%x)\n",
++			np, ktime_ms_delta(ktime_get(), t0), csts);
++		return;
++	}
++
++	/* Idle it: no DMA may be in flight when the link goes down */
++	writel(cc & ~SKY1_NVME_CC_EN, bar + SKY1_NVME_CC);
++	if (readl_poll_timeout(bar + SKY1_NVME_CSTS, csts,
++			       csts == ~0U || !(csts & SKY1_NVME_CSTS_RDY),
++			       1000, SKY1_NVME_TIMEOUT_US) || csts == ~0U)
++		pr_warn("%pOF: controller not disabled (CSTS 0x%x)\n", np, csts);
++	cmd = readw(cfg + PCI_COMMAND);
++	writew(cmd & ~PCI_COMMAND_MASTER, cfg + PCI_COMMAND);
++
++	pr_info("%pOF: NVMe shut down in %lld ms\n", np,
++		ktime_ms_delta(ktime_get(), t0));
++}
++
++static void __init sky1_handoff_port(struct device_node *np, void __iomem *reg,
++				     const struct resource *ecam,
++				     const struct resource *msg)
++{
++	void __iomem *cfg, *bar;
++	u64 bus_addr, cpu_addr, off;
++	u32 bus[2], id, lo, hi = 0;
++	u8 sec;
++
++	/* The link is up, the controller's own status must agree */
++	if (!(readl(reg + SKY1_IP_DBG_STS_0) & SKY1_LINK_COMPLETE))
++		return;
++	if (of_property_read_u32_array(np, "bus-range", bus, 2))
++		return;
++
++	/* The root port's config space is at the start of its registers */
++	sec = readb(reg + PCI_SECONDARY_BUS);
++	if (sec <= bus[0] || sec > bus[1]) {
++		pr_warn("%pOF: skipped, secondary bus 0x%x outside 0x%x-0x%x\n",
++			np, sec, bus[0], bus[1]);
++		return;
++	}
++	off = (u64)(sec - bus[0]) << 20;
++	if (off + SZ_4K > resource_size(ecam))
++		return;
++
++	cfg = ioremap(ecam->start + off, SZ_4K);
++	if (!cfg)
++		return;
++
++	id = readl(cfg + PCI_VENDOR_ID);
++	if (id == ~0U ||
++	    readl(cfg + PCI_CLASS_REVISION) >> 8 != PCI_CLASS_STORAGE_EXPRESS)
++		goto out;	/* not an NVMe: network card, Wi-Fi... */
++	if (!(readw(cfg + PCI_COMMAND) & PCI_COMMAND_MEMORY)) {
++		pr_info("%pOF: NVMe not in use by the firmware\n", np);
++		goto out;
++	}
++
++	lo = readl(cfg + PCI_BASE_ADDRESS_0);
++	if (lo & PCI_BASE_ADDRESS_SPACE_IO)
++		goto out;
++	if ((lo & PCI_BASE_ADDRESS_MEM_TYPE_MASK) == PCI_BASE_ADDRESS_MEM_TYPE_64)
++		hi = readl(cfg + PCI_BASE_ADDRESS_1);
++	bus_addr = ((u64)hi << 32) | (lo & (u32)PCI_BASE_ADDRESS_MEM_MASK);
++
++	cpu_addr = sky1_bus_to_cpu(np, msg, bus_addr);
++	if (!cpu_addr) {
++		pr_warn("%pOF: skipped, BAR0 0x%llx outside the windows\n",
++			np, bus_addr);
++		goto out;
++	}
++
++	bar = ioremap(cpu_addr, SZ_4K);
++	if (bar) {
++		sky1_nvme_shutdown(np, cfg, bar);
++		iounmap(bar);
++	}
++out:
++	iounmap(cfg);
++}
++
++static void __init sky1_handoff_node(struct device_node *np)
++{
++	struct resource regs, rcsu, ecam, msg;
++	void __iomem *base;
++	bool have_msg;
++	u32 id, status;
++
++	if (of_property_read_u32(np, "sky1,pcie-ctrl-id", &id) ||
++	    id >= ARRAY_SIZE(sky1_status_sub))
++		return;
++	if (sky1_get_res(np, "reg", &regs) || sky1_get_res(np, "rcsu", &rcsu) ||
++	    sky1_get_res(np, "cfg", &ecam) ||
++	    resource_size(&regs) < SKY1_IP_DBG_STS_0 + 4 ||
++	    resource_size(&rcsu) < SZ_4K)
++		return;
++	have_msg = !sky1_get_res(np, "msg", &msg);
++
++	base = ioremap(rcsu.start, SZ_4K);
++	if (!base)
++		return;
++	status = readl(base + SKY1_RCSU_STATUS + sky1_status_sub[id]);
++	iounmap(base);
++	if (!sky1_ltssm_up(status)) {
++		pr_info("%pOF: link not up (status 0x%x), nothing to do\n",
++			np, status);
++		return;
++	}
++
++	base = ioremap(regs.start, resource_size(&regs));
++	if (!base)
++		return;
++	sky1_handoff_port(np, base, &ecam, have_msg ? &msg : NULL);
++	iounmap(base);
++}
++
++static int __init sky1_nvme_handoff_dt(void)
++{
++	struct device_node *np;
++
++	/* In a kdump kernel the state is the crashed kernel's: leave it alone */
++	if (!sky1_handoff_on || !acpi_disabled || is_kdump_kernel())
++		return 0;
++
++	for_each_compatible_node(np, NULL, "cix,sky1-pcie-host")
++		if (of_device_is_available(np))
++			sky1_handoff_node(np);
++	return 0;
++}
++/* After the DT is populated, before any PHY or PCIe driver (device_initcall) */
++subsys_initcall_sync(sky1_nvme_handoff_dt);

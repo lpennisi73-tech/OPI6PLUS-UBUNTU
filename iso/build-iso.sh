@@ -9,7 +9,8 @@
 # Remasterise l'ISO officielle (non modifiée) :
 #   1. noyau Sky1 (+ méta-paquet linux-image-sky1), paquet bookworm-sky1-settings et firmwares VPU de CIX (cix-vpu-firmware)
 #      installés dans la couche squashfs
-#      `minimal` (base du système live ET du système installé) ;
+#      `minimal` (base du système live ET du système installé) ; Mesa corrigé (+sky1) de la
+#      distribution, s'il est déclaré dans son fichier .conf (MESA_VERSION, MESA_DIR, MESA_DEPS) ;
 #   2. ces paquets ajoutés à la base dpkg de chaque couche supérieure (chaque
 #      couche a sa copie de /var/lib/dpkg/status, qui masquerait celle de minimal) ;
 #   3. initrd casper refait pour le noyau Sky1 (initramfs-tools de la couche live) ;
@@ -87,6 +88,23 @@ done
 (( ${#VOLUME_ID} <= 32 )) || die "$DISTRO_CONF : VOLUME_ID dépasse 32 caractères"
 [[ "$GRUB_ANCHOR" == *'" {' ]] || die "$DISTRO_CONF : GRUB_ANCHOR doit finir par '\" {'"
 
+# Mesa corrigé, construit pour CETTE version d'Ubuntu (jamais celui d'une autre) : seuls les paquets
+# déjà présents dans la couche minimal sont remplacés, plus leurs nouvelles dépendances (MESA_DEPS)
+MESA_NAMES=(libegl-mesa0 libgbm1 libgl1-mesa-dri libglx-mesa0 mesa-libgallium mesa-vulkan-drivers)
+MESA_DEBS=()
+if [[ -n "${MESA_VERSION:-}" ]]; then
+    [[ -n "${MESA_DIR:-}" ]] || die "$DISTRO_CONF : MESA_DIR manquant"
+    for p in "${MESA_NAMES[@]}"; do
+        f="$MESA_DIR/${p}_${MESA_VERSION}_arm64.deb"
+        [[ -f "$f" ]] || die "paquet Mesa corrigé introuvable : $f"
+        MESA_DEBS+=("$f")
+    done
+    for d in ${MESA_DEPS:-}; do
+        [[ -f "$MESA_DIR/deps/$d" ]] || die "dépendance de Mesa introuvable : $MESA_DIR/deps/$d"
+        MESA_DEBS+=("$MESA_DIR/deps/$d")
+    done
+fi
+
 # Télécharge l'ISO officielle si absente : liste d'empreintes signée par Ubuntu (clé cdimage),
 # puis ISO contrôlée contre cette liste ; le fichier final n'apparaît qu'une fois vérifié
 fetch_iso() {    # fetch_iso <destination>
@@ -144,6 +162,8 @@ echo -e "${BLUE}=== BOOKWORM Sky1 — ISO d'installation ===${NC}"
 echo -e "Distribution   : ${CYAN}$DISTRO_NAME ($DISTRO, $STATUS)${NC}"
 echo -e "ISO officielle : ${CYAN}$SRC_ISO${NC}"
 echo -e "Noyau          : ${CYAN}$KVER ($KPKG_VERSION)${NC}"
+MESA_LABEL="${MESA_VERSION:-}"
+echo -e "Mesa           : ${CYAN}${MESA_LABEL:-Ubuntu, sans correctif Sky1}${NC}"
 echo -e "Travail        : ${CYAN}$WORK${NC}"
 echo -e "Sortie         : ${CYAN}$OUT_ISO${NC}"
 
@@ -193,6 +213,24 @@ in_chroot() {    # in_chroot <racine> <commande...>
     chroot "$r" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
         DEBIAN_FRONTEND=noninteractive FLASH_KERNEL_SKIP=1 "$@"
 }
+install_mesa() {    # install_mesa <racine> : pose MESA_DEBS, remplit MESA_PKGS (« paquet=version … »)
+    local r="$1" p inst names=() f
+    MESA_PKGS=""
+    (( ${#MESA_DEBS[@]} )) || return 0
+    # Un Mesa d'Ubuntu plus récent que le nôtre : paquet corrigé à refaire, pas de retour en arrière
+    for p in "${MESA_NAMES[@]}"; do
+        inst=$(in_chroot "$r" dpkg-query -W -f '${Version}' "$p") || die "$p absent de la couche minimal"
+        dpkg --compare-versions "$inst" lt "$MESA_VERSION" \
+            || die "$p $inst (ISO officielle) n'est pas plus ancien que $MESA_VERSION : paquet Mesa à refaire"
+    done
+    mkdir -p "$r/tmp/sky1-mesa"
+    cp "${MESA_DEBS[@]}" "$r/tmp/sky1-mesa/"
+    in_chroot "$r" sh -c 'dpkg -i /tmp/sky1-mesa/*.deb'
+    rm -rf "$r/tmp/sky1-mesa"
+    for f in "${MESA_DEBS[@]}"; do names+=("$(dpkg-deb -f "$f" Package)"); done
+    MESA_PKGS=$(in_chroot "$r" dpkg-query -W -f '${binary:Package}=${Version} ' "${names[@]}")
+    [[ -z "$(in_chroot "$r" dpkg --audit)" ]] || die "base dpkg incohérente après l'installation de Mesa"
+}
 squash() {    # squash <dossier> <fichier.squashfs> : même compression que l'ISO officielle
     rm -f "$2"
     mksquashfs "$1" "$2" -noappend -comp xz -b 131072 -xattrs -quiet
@@ -234,6 +272,8 @@ SIZE_BEFORE=$(du -sb "$MIN" | cut -f1)
 chroot_enter "$MIN"
 mkdir -p "$MIN/tmp/sky1-debs"
 cp "$SETTINGS_DEB" "$FW_DEB" "$KERNEL_DEB" "$META_DEB" "$MIN/tmp/sky1-debs/"
+# Mesa avant le noyau : l'initramfs reprend libdrm (Plymouth)
+install_mesa "$MIN"
 # Réglages d'abord : hook DTB et config dracut servent à l'installation du noyau
 in_chroot "$MIN" dpkg -i --force-confold "/tmp/sky1-debs/$(basename "$SETTINGS_DEB")"
 in_chroot "$MIN" dpkg -i "/tmp/sky1-debs/$(basename "$FW_DEB")"
@@ -253,7 +293,8 @@ echo -e "${GREEN}OK${NC} noyau, initramfs, DTB et réglages dans minimal (+$(( S
 
 # Entrées dpkg de nos paquets, à reporter dans les couches supérieures
 STATUS_ADD="$WORK/sky1-status.txt"
-python3 - "$MIN/var/lib/dpkg/status" "$STATUS_ADD" "$KPKG" linux-image-sky1 bookworm-sky1-settings cix-vpu-firmware << 'EOF'
+python3 - "$MIN/var/lib/dpkg/status" "$STATUS_ADD" "$KPKG" linux-image-sky1 bookworm-sky1-settings cix-vpu-firmware \
+    $(for p in $MESA_PKGS; do p="${p%%=*}"; echo "${p%:arm64}"; done) << 'EOF'
 import sys
 src, out, *names = sys.argv[1:]
 stanzas = open(src, encoding='utf-8').read().strip('\n').split('\n\n')
@@ -342,6 +383,8 @@ mkdir -p "$WORK/ovl/upper" "$WORK/ovl/work" "$OVL"
 track_mount -t overlay overlay \
     -o "lowerdir=$L/minimal.standard.live:$L/minimal.standard:$L/minimal,upperdir=$WORK/ovl/upper,workdir=$WORK/ovl/work" "$OVL"
 chroot_enter "$OVL"
+# Dépendances satisfaites dans le système complet (base dpkg des couches supérieures comprise)
+in_chroot "$OVL" apt-get check >/dev/null || die "dépendances cassées dans le système live"
 in_chroot "$OVL" mkinitramfs -o /tmp/initrd-sky1 "$KVER"
 in_chroot "$OVL" unmkinitramfs /tmp/initrd-sky1 /tmp/initrd-sky1.x
 find "$OVL/tmp/initrd-sky1.x" -path '*/usr/lib/udev/rules.d/90-sky1-typec-usb-pm.rules' | grep . >/dev/null \
@@ -366,8 +409,8 @@ done
 install -m 644 "$MIN/boot/vmlinuz-$KVER" "$CASPER/vmlinuz-sky1"
 install -m 644 "$MIN/boot/dtb/${DTB_NAME%.dtb}-$KVER.dtb" "$CASPER/$DTB_NAME"
 rm -rf "$L"
-printf 'STATE_DISTRO=%q\nKPKG=%q\nKPKG_VERSION=%q\nSETTINGS_VERSION=%q\nFW_VERSION=%q\nSIZE_DELTA=%q\n' \
-    "$DISTRO" "$KPKG" "$KPKG_VERSION" "$SETTINGS_VERSION" "$FW_VERSION" "$SIZE_DELTA" > "$STATE"
+printf 'STATE_DISTRO=%q\nKPKG=%q\nKPKG_VERSION=%q\nSETTINGS_VERSION=%q\nFW_VERSION=%q\nSIZE_DELTA=%q\nMESA_PKGS=%q\n' \
+    "$DISTRO" "$KPKG" "$KPKG_VERSION" "$SETTINGS_VERSION" "$FW_VERSION" "$SIZE_DELTA" "$MESA_PKGS" > "$STATE"
 fi
 
 # =============================================================================
@@ -382,7 +425,7 @@ xorriso -osirrox on -indev "$SRC_ISO" "${EXTRACT[@]}" > "$WORK/xorriso-meta.log"
 for f in "${META[@]}"; do chmod u+w "$WORK/iso/$f"; done
 python3 - "$WORK/iso" "$SIZE_DELTA" "$KPKG=$KPKG_VERSION" "linux-image-sky1=$KPKG_VERSION" \
     "bookworm-sky1-settings=$SETTINGS_VERSION" \
-    "cix-vpu-firmware=$FW_VERSION" << 'EOF'
+    "cix-vpu-firmware=$FW_VERSION" ${MESA_PKGS:-} << 'EOF'
 import sys, glob, os, re
 iso, delta = sys.argv[1], int(sys.argv[2])
 casper = os.path.join(iso, 'casper')
@@ -432,6 +475,7 @@ EOF
 # avant sa première page. Notre identification va dans un fichier à part.
 printf '%s\n' "BOOKWORM Sky1 - ${BOARD_NAME} (non officielle) - $(head -1 "$WORK/iso/.disk/info")" \
     "Noyau : $KVER ($KPKG_VERSION), réglages : bookworm-sky1-settings $SETTINGS_VERSION, firmwares VPU : cix-vpu-firmware $FW_VERSION, construite le $DATE" \
+    ${MESA_VERSION:+"Mesa : $MESA_VERSION"} \
     > "$WORK/iso/.disk/bookworm-sky1-info"
 
 # md5sum.txt (vérifié par casper-md5check dans le système live) : mêmes fichiers que l'original + les nôtres

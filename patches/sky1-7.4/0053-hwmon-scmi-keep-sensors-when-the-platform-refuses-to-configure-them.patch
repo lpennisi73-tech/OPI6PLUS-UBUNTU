@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: kennytech73 <contact@bookworm-mon0.org>
+Date: Tue, 22 Dec 2026 08:30:00 +0100
+Subject: [PATCH] hwmon: (scmi) keep sensors when the platform refuses to
+ configure them
+
+Since 7.4, scmi-hwmon drops a sensor when SENSOR_CONFIG_SET fails with
+anything but -EOPNOTSUPP. The CIX Sky1 firmware answers -ENOENT for every
+sensor, although all of them are enabled and can be read: the 20
+temperatures of the board disappeared from hwmon.
+
+Treat -ENOENT like -EOPNOTSUPP: keep the sensor as the platform set it up.
+
+Signed-off-by: kennytech73 <contact@bookworm-mon0.org>
+
+[ported to Linux 7.4: added by BOOKWORM]
+---
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/hwmon/scmi-hwmon.c b/drivers/hwmon/scmi-hwmon.c
+index 9762b296e3cfdeb07d8c756b9ebae609c4243efd..cd1b81bc7c9a75b7577c44e16b91e19f59eab5dd 100644
+--- a/drivers/hwmon/scmi-hwmon.c
++++ b/drivers/hwmon/scmi-hwmon.c
+@@ -328,10 +328,11 @@ static int scmi_hwmon_probe(struct scmi_device *sdev)
+ 			/*
+ 			 * Without SENSOR_CONFIG_SET the agent cannot change
+ 			 * the state of a sensor: keep it as the platform set
+-			 * it up.
++			 * it up. The CIX Sky1 firmware answers -ENOENT instead
++			 * of -EOPNOTSUPP, although the sensors can be read.
+ 			 */
+ 			ret = sensor_ops->config_set(ph, sensor->id, sensor_config);
+-			if (ret && ret != -EOPNOTSUPP) {
++			if (ret && ret != -EOPNOTSUPP && ret != -ENOENT) {
+ 				dev_err(dev, "Error enabling sensor %s. err=%d\n",
+ 					sensor->name, ret);
+ 				continue;
